@@ -1,10 +1,8 @@
-#ifndef SCROLLINGBACKGROUND_H
+﻿#ifndef SCROLLINGBACKGROUND_H
 #define SCROLLINGBACKGROUND_H
-
 #include <QObject>
 #include <QGraphicsScene>
 #include <QGraphicsPixmapItem>
-
 class ScrollingBackground : public QObject {
 	Q_OBJECT
 public:
@@ -18,4 +16,4 @@ private:
 	int m_sceneWidth, m_secneHeight;
 	qreal m_speed;
 };
-#endif
+#endif

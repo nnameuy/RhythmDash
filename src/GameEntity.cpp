@@ -1,4 +1,4 @@
-#include "GameEntity.h"
+﻿#include "GameEntity.h"
 
 GameEntity::GameEntity(const QString& type, const QPixmap& pixmap, qreal y, QGraphicsItem* parent) 
 	:m_type(type), QGraphicsPixmapItem(parent)
@@ -12,4 +12,4 @@ void GameEntity::advance(int phase) {
 	if (phase == 0) return;
 	qreal step = m_speed / 60;
 	setPos(pos().x() - step, pos().y());
-}
+}

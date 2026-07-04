@@ -1,4 +1,4 @@
-#ifndef PAUSEOVERLAY_H
+﻿#ifndef PAUSEOVERLAY_H
 #define PAUSEOVERLAY_H
 
 #include <QWidget>
@@ -18,6 +18,6 @@ protected:
 private:
 	QPushButton* m_resumeBtn;
 	QPushButton* m_quitBtn;
-
 };
-#endif
+
+#endif

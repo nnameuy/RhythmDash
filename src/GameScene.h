@@ -1,4 +1,4 @@
-#ifndef GAMESCENE_H
+﻿#ifndef GAMESCENE_H
 #define GAMESCENE_H
 
 #include <QGraphicsScene>
@@ -16,7 +16,6 @@ public:
 	void startGame();
 	void endGame();
 	void tick();
-
 	Player* get_player();
 private:
 	QTimer* m_timer;
@@ -31,7 +30,6 @@ private:
 	};
 	QVector<spawnEntry> m_spawnQueue;
 	int m_spawnIndex = 0;
-
 };
 
-#endif
+#endif

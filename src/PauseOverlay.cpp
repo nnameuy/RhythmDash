@@ -1,22 +1,19 @@
-#include "PauseOverlay.h"
-
+﻿#include "PauseOverlay.h"
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QKeyEvent>
-
 PauseOverlay::PauseOverlay(QWidget* parent)
 	:QWidget(parent)
 {	
+
 	/* 构造暂停界面布局 */
 	hide();
 	setStyleSheet("background-color: rgba(0, 0, 0, 180);");
 	QVBoxLayout* layout = new QVBoxLayout(this);
 	layout->setAlignment(Qt::AlignCenter);
-
 	QLabel* title = new QLabel("游戏暂停");
 	title->setAlignment(Qt::AlignCenter);
 	title->setStyleSheet("font-size: 36px; color: white; font-weight: bold;");
-	
 	layout->setSpacing(25);
 	layout->addWidget(title);
 
@@ -62,4 +59,4 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
 		hideOverlay();
 	}
 	QWidget::keyPressEvent(event);
-}
+}

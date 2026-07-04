@@ -1,4 +1,4 @@
-#ifndef MAINWINDOW_H
+﻿#ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
 #include <QMainWindow>
@@ -18,7 +18,6 @@ private:
 	QWidget* createMainMenu();
 	QWidget* createDiffMenu();
 	void switchPage(int targetIdx);
-
 	void setupUI();
 	QStackedWidget* m_stack;
 	GameScene* m_scene;
