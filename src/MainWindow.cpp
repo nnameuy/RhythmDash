@@ -2,18 +2,15 @@
 #include "Player.h"
 #include "GameScene.h"
 #include "PauseOverlay.h"
-
 #include <QGraphicsView>
 #include <QGraphicsRectItem>
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QApplication>
-
-/* ���� */
+/* 动画引入 */
 #include <QPropertyAnimation>
 #include <QGraphicsOpacityEffect>
-
 MainWindow::MainWindow(QWidget* parent)
 	:QMainWindow(parent)
 {
@@ -21,16 +18,13 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {}
-
 QWidget* MainWindow::createMainMenu() {
 	QWidget* page = new QWidget();
 	page->setStyleSheet("background-color: #1a1a2e;");
-
-	/* ������*/
+	/* 主布局 */
 	QVBoxLayout* layout = new QVBoxLayout(page);
 	layout->setContentsMargins(0, 0, 0, 0);
-
-	/* ���� */
+	/* 标题 */
 	QLabel* title = new QLabel("RhythmDash");
 	title->setAlignment(Qt::AlignCenter);
 	title->setStyleSheet(
@@ -39,12 +33,10 @@ QWidget* MainWindow::createMainMenu() {
 		"color: #FF6B35;"
 	);
 	layout->addWidget(title);
-
-	/* ��ť���� */
+	/* 按钮布局 */
 	QVBoxLayout* btnlayout = new QVBoxLayout;
 	btnlayout->setAlignment(Qt::AlignCenter);
 	btnlayout->setSpacing(20);
-
 	auto makeButton = [](const QString& text, const QString& color) {
 		QPushButton* btn = new QPushButton(text);
 		btn->setFixedSize(280, 60);
@@ -69,17 +61,15 @@ QWidget* MainWindow::createMainMenu() {
 		).arg(color));
 		return btn;
 	};
-	QPushButton* startBtn = makeButton("��ʼ��Ϸ", "#FF6B35");
-	QPushButton* diffBtn = makeButton("�Ѷ�ѡ��", "#00B4D8");
-	QPushButton* quitBtn = makeButton("�˳���Ϸ", "#444466");
+	QPushButton* startBtn = makeButton("开始游戏", "#FF6B35");
+	QPushButton* diffBtn = makeButton("难度选择", "#00B4D8");
+	QPushButton* quitBtn = makeButton("退出游戏", "#444466");
 	btnlayout->addWidget(startBtn, 0, Qt::AlignCenter);
 	btnlayout->addWidget(diffBtn, 0, Qt::AlignCenter);
 	btnlayout->addWidget(quitBtn, 0, Qt::AlignCenter);
-
 	layout->addLayout(btnlayout);
 	layout->addStretch(2);
-
-	/* ���Ӱ�ť��signal��slot�� */
+	/* 连接按钮的 signal 和 slot */
 	connect(startBtn, &QPushButton::clicked, m_stack, [this]() {
 		switchPage(1);
 	});
@@ -89,28 +79,23 @@ QWidget* MainWindow::createMainMenu() {
 	connect(quitBtn, &QPushButton::clicked, m_stack, [this]() {
 		QApplication::quit();
 	});
-
-	/* version��ǣ���һ��������(? */
+	/* version标签，先放一个再说(? */
 	QLabel* version = new QLabel("v0.1.0");
 	version->setAlignment(Qt::AlignCenter);
 	version->setStyleSheet("color: #555577; font-size: 14px; padding-bottom: 20px;");
 	layout->addWidget(version);
-
 	return page;
 }
 
 QWidget* MainWindow::createDiffMenu() {
 	QWidget* page = new QWidget();
 	page->setStyleSheet("background-color: #1f1e33;");
-
 	QVBoxLayout* layout = new QVBoxLayout(page);
 	layout->setContentsMargins(40, 20, 40, 20);
-
-	/* ������ */
+	/* 顶部导航 */
 	QHBoxLayout* topbar = new QHBoxLayout();
-
-	/* ��ת��ť */
-	QPushButton* backBtn = new QPushButton("����");
+	/* 返回按钮 */
+	QPushButton* backBtn = new QPushButton("返回");
 	backBtn->setFixedSize(100, 36);
 	backBtn->setCursor(Qt::PointingHandCursor);
 	backBtn->setStyleSheet(
@@ -122,37 +107,32 @@ QWidget* MainWindow::createDiffMenu() {
 	connect(backBtn, &QPushButton::clicked, m_stack, [this]() {
 		switchPage(0);
 	});
-
-	/* ����ѡ����� */
-	QLabel* title = new QLabel("ѡ���Ѷ�");
+	/* 难度选择标题 */
+	QLabel* title = new QLabel("选择难度");
 	title->setAlignment(Qt::AlignCenter);
 	title->setStyleSheet("font-size: 28px; color: white; font-weight: bold;");
-
 	topbar->addWidget(backBtn);
 	topbar->addStretch(1);
 	topbar->addWidget(title);
 	topbar->addStretch(2);
 	layout->addLayout(topbar);
-
-	/* �Ѷ�ѡ�񷽿� */
+	/* 难度选择方块 */
 	struct diffInfo {
-		QString name; // �Ѷ�����
-		QString desc; // ����
-		QString stars; // �Ǳ�
+		QString name; // 难度名称
+		QString desc; // 描述
+		QString stars; // 星标
 		QString color;
-		QString dataFile; // JSON·��
+		QString dataFile; // JSON路径
 	};
-
 	QVector<diffInfo> difficulties = {
-		{"��", "noteϡ�裬������Ϥ����", "����", "#00B4D8", "easy.json"},
-		{"��ͨ", "note���У���׼��Ϸ����", "����", "#FFD166", "normal.json"},
-		{"����", "note�ܼ�����ս��ļ���", "����", "#FF6B35", "hard.json"},
+		{"简单", "note稀疏，适合熟悉操作", "★☆☆", "#00B4D8", "easy.json"},
+		{"普通", "note适中，标准游戏体验", "★★☆", "#FFD166", "normal.json"},
+		{"困难", "note密集，挑战你的极限", "★★★", "#FF6B35", "hard.json"},
 	};
-
 	QVBoxLayout* cardsLayout = new QVBoxLayout;
 	cardsLayout->setSpacing(16);
 	for (const auto& diff : difficulties) {
-		/* card��ť */
+		/* card按钮 */
 		QPushButton* card = new QPushButton;
 		card->setFixedHeight(90);
 		card->setCursor(Qt::PointingHandCursor);
@@ -170,10 +150,10 @@ QWidget* MainWindow::createDiffMenu() {
 			"}"
 		).arg(diff.color));
 		
-		/* card��ť�Ĳ������ */
+		/* card按钮的内部布局 */
 		QHBoxLayout* cardLayout = new QHBoxLayout(card);
 		cardLayout->setContentsMargins(20, 10, 20, 10);
-		/* �Ǳ���Ѷ��� */
+		/* 星标与难度名 */
 		QVBoxLayout* leftSide = new QVBoxLayout;
 		QLabel* starsLabel = new QLabel(diff.stars);
 		starsLabel->setStyleSheet(QString("font-size: 18px; color: %1; ").arg(diff.color));
@@ -181,7 +161,6 @@ QWidget* MainWindow::createDiffMenu() {
 		nameLabel->setStyleSheet("font-size: 22px; color: white; font-weight: bold;");
 		leftSide->addWidget(starsLabel);
 		leftSide->addWidget(nameLabel);
-
 		/* description */
 		QLabel * descLabel = new QLabel(diff.desc);
 		descLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -190,98 +169,79 @@ QWidget* MainWindow::createDiffMenu() {
 		cardLayout->addStretch(1);
 		cardLayout->addWidget(descLabel);
 		
-		/* card��signal & slot*/
+		/* card的signal & slot*/
 		connect(card, &QPushButton::clicked, [this, diff]() {
-			// TODO: �� diff.dataFile ���� GameScene
+			// TODO: 把 diff.dataFile 传给 GameScene
 			// m_scene->loadDifficulty(diff.dataFile);
-			switchPage(2); // �е���Ϸҳ��
+			switchPage(2); // 切到游戏页面
 		});
 		cardsLayout->addWidget(card);
 	}
-
 	layout->addLayout(cardsLayout);
 	layout->addStretch(1);
 	return page;
 }
 
+
 void MainWindow::switchPage(int targetIdx) {
 	QWidget* currPage = m_stack->currentWidget();
 	QWidget* targetPage = m_stack->widget(targetIdx);
-
-	/* ����ǰ����Ϊ�� */
+	/* 如果当前页为空 */
 	if (!currPage) {
 		m_stack->setCurrentIndex(targetIdx);
 		return;
 	}
-
-	/* ��ȥ��ǰҳ�� */
+	/* 淡去当前页面 */
 	QGraphicsOpacityEffect* fadeOut = new QGraphicsOpacityEffect();
 	currPage->setGraphicsEffect(fadeOut);
 	QPropertyAnimation* animOut = new QPropertyAnimation(fadeOut, "opacity");
-
 	animOut->setDuration(300);
 	animOut->setStartValue(1.0);
 	animOut->setEndValue(0.0);
-
 	connect(animOut, &QPropertyAnimation::finished, this, [=]() {
 		currPage->setGraphicsEffect(nullptr);
 		m_stack->setCurrentIndex(targetIdx);
-
-		/* ��Ƶ��붯�� */
+		/* 新页面淡入动画 */
 		QGraphicsOpacityEffect* fadeIn = new QGraphicsOpacityEffect();
 		targetPage->setGraphicsEffect(fadeIn);
 		QPropertyAnimation* animIn = new QPropertyAnimation(fadeIn, "opacity");
 		animIn->setDuration(300);
 		animIn->setStartValue(0.0);
 		animIn->setEndValue(1.0);
-
-		/* �������signal */
+		/* 完成后清除特效 */
 		connect(animIn, &QPropertyAnimation::finished, this, [=]() {
 			targetPage->setGraphicsEffect(nullptr);
 		});
-
-		/* ��ɵ������ */
+		/* 开始播放动画 */
 		animIn->start(QAbstractAnimation::DeleteWhenStopped);
-
 	});
 	animOut->start(QAbstractAnimation::DeleteWhenStopped);
-
 }
 
+
 void MainWindow::setupUI() {
-	/* �˵��� */
+	/* 菜单系统 */
 	m_stack = new QStackedWidget;
-
-	QWidget* page0 = createMainMenu(); // ���˵�
-	QWidget* page1 = createDiffMenu(); // �ѶȽ���
-
+	QWidget* page0 = createMainMenu(); // 主菜单
+	QWidget* page1 = createDiffMenu(); // 难度选择
 	m_stack->addWidget(page0);
 	m_stack->addWidget(page1);
-
-	m_stack->setCurrentIndex(0); // �����0ҳ
+	m_stack->setCurrentIndex(0); // 默认显示第0页
 	setCentralWidget(m_stack);
-
-
-	/* ��ʼ������ */
+	/* 初始化场景 */
 	m_scene = new GameScene(this);
-
-
-	/* ��ʼ����Ұ */
+	/* 初始化视野 */
 	m_view = new QGraphicsView(m_scene, this);
 	m_view->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-
 	m_view->setRenderHint(QPainter::Antialiasing);
 	m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_view->setFrameStyle(QFrame::NoFrame);
 	m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	QWidget* page2 = m_view; // ��Ϸ����
+	QWidget* page2 = m_view; // 游戏画面
 	m_stack->addWidget(page2);
-
-
 	setWindowTitle("RhythmDash");
 	resize(960, 540);
-
-	/* ��ʼ����ͣ���� */
+	/* 初始化暂停面板 */
 	m_pauseOverlay = new PauseOverlay(this);
 	connect(m_pauseOverlay, &PauseOverlay::resumeClicked, this, [this]() {
 		m_scene->startGame();
@@ -290,11 +250,10 @@ void MainWindow::setupUI() {
 		m_scene->endGame();
 		switchPage(0);
 	});
-
-
-	/* ������ʱ����������ʱ */
+	/* 启动计时器并开始计时 */
 	m_scene->startGame();
 }
+
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
 	if (event->key() == Qt::Key_Escape) {
@@ -304,7 +263,6 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
 			}
 			else {
 				m_pauseOverlay->showOverlay();
-
 			}
 		}
 		return;
@@ -322,4 +280,5 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
 		QMainWindow::keyPressEvent(event);
 	}
 }
+
 	

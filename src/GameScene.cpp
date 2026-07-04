@@ -1,102 +1,102 @@
-#include "GameScene.h"
-#include "GameEntity.h"
-#include "ScrollingBackground.h"
-#include "Player.h"
-#include "AudioPlayer.h"
-
-#include <QTimer>
-#include <QPainter>
-#include <QDir>
-#include <QCoreApplication>
-
-GameScene::GameScene(QObject* parent)
-	:QGraphicsScene(parent)
-{
-	setSceneRect(0, 0, 960, 540);
-	setBackgroundBrush(QBrush(QColor("#1f1e33")));
-
-	m_background = new ScrollingBackground(this, 960, 540, this);
-	m_player = new Player();
-	addItem(m_player);
-
-	m_timer = new QTimer(this);
-	connect(m_timer, &QTimer::timeout, this, &GameScene::tick);
-
-	m_audio = new AudioPlayer(this);
-	connect(m_audio, &AudioPlayer::positionChanged, this, [this](qint64 ms) {
-		m_elapsedMs = ms;
-	});
-}
-
-void GameScene::startGame() {
-	m_elapsedMs = 0;
-	m_spawnIndex = 0;
-
-	m_timer->start(16);
-
-	QString exeDir = QCoreApplication::applicationDirPath();
-	QString assetPath = QDir::cleanPath(exeDir + "/../../../assets/audio/Aorist.mp3");
-	m_audio->load(assetPath);
-	m_audio->play();
-	
-}
-
-void GameScene::endGame() {
-	m_timer->stop();
-	m_audio->stop();
-}
-
-/* Ã¿Ò»Ö¡ºóÖ´ĞĞµÄÓÎÏ·ÄÚÈİ */
-void GameScene::tick() {
-	/* ¼ÆÊ±Æ÷±ä¶¯ */
-	m_elapsedMs += 16;
-
-	/* ±³¾°ÒÆ¶¯*/
-	m_background->advance();
-
-	/* Éú³É¶ÔÓ¦Ê±¼äµÄÊµÌå */
-	while (m_spawnIndex <= m_spawnQueue.size() - 1) {
-		const spawnEntry& entry = m_spawnQueue[m_spawnIndex];
-		/* ÅĞ¶¨ÊÇ·ñÂÖµ½µ±Ç°ÊµÌåÉú³É¡£*/
-		if (entry.timeMs - m_elapsedMs > 2000) break;
-
-		/* ¹¹Ôì¶ÔÓ¦µÄGameEntity */
-		QPixmap pixmap(60, 60);
-		pixmap.fill(Qt::transparent);
-
-		//ÒÀ¾ÉÕ¼Î»£¬µÈÓĞÃÀÊõËØ²ÄÁËÔÙËµww
-		QPainter p(&pixmap);
-		p.setBrush(QBrush(QColor("#888888")));
-		p.setPen(Qt::NoPen);
-		p.drawRect(0, 0, 60, 60);
-		p.end();
-
-		qreal curr_y = 400;
-		if (entry.type == "onset_kick" || entry.type == "hold_bass") curr_y = 600;
-		if (entry.type == "onset_snare" || entry.type == "hold_melody") curr_y = 200;
-		GameEntity *entity = new GameEntity(entry.type, pixmap, curr_y);
-		addItem(entity);
-		if (m_spawnIndex != m_spawnQueue.size() - 1)
-			m_spawnIndex++;
-	}
-
-	/* ÍÆ½øÒÑÉú³ÉµÄËùÓĞÊµÌå */
-	advance();
-
-	/* ÇåÀí·É³öÆÁÄ»·¶Î§ÄÚµÄÊµÌå */
-	QList<QGraphicsItem*> trash;
-	for (QGraphicsItem* item : items()) {
-		if (item->pos().x() < -100 && item->zValue() >= 0)
-			trash.append(item);
-	}
-
-	for (QGraphicsItem* item : trash) {
-		removeItem(item);
-		delete item;
-	}
-
-}
-
-Player* GameScene::get_player() {
-	return m_player;
+#include "GameScene.h"
+#include "GameEntity.h"
+#include "ScrollingBackground.h"
+#include "Player.h"
+#include "AudioPlayer.h"
+
+#include <QTimer>
+#include <QPainter>
+#include <QDir>
+#include <QCoreApplication>
+
+GameScene::GameScene(QObject* parent)
+	:QGraphicsScene(parent)
+{
+	setSceneRect(0, 0, 960, 540);
+	setBackgroundBrush(QBrush(QColor("#1f1e33")));
+
+	m_background = new ScrollingBackground(this, 960, 540, this);
+	m_player = new Player();
+	addItem(m_player);
+
+	m_timer = new QTimer(this);
+	connect(m_timer, &QTimer::timeout, this, &GameScene::tick);
+
+	m_audio = new AudioPlayer(this);
+	connect(m_audio, &AudioPlayer::positionChanged, this, [this](qint64 ms) {
+		m_elapsedMs = ms;
+	});
+}
+
+void GameScene::startGame() {
+	m_elapsedMs = 0;
+	m_spawnIndex = 0;
+
+	m_timer->start(16);
+
+	QString exeDir = QCoreApplication::applicationDirPath();
+	QString assetPath = QDir::cleanPath(exeDir + "/../../../assets/audio/Aorist.mp3");
+	m_audio->load(assetPath);
+	m_audio->play();
+	
+}
+
+void GameScene::endGame() {
+	m_timer->stop();
+	m_audio->stop();
+}
+
+/* æ¯ä¸€å¸§åæ‰§è¡Œçš„æ¸¸æˆå†…å®¹ */
+void GameScene::tick() {
+	/* è®¡æ—¶å™¨å˜åŠ¨ */
+	m_elapsedMs += 16;
+
+	/* èƒŒæ™¯ç§»åŠ¨*/
+	m_background->advance();
+
+	/* ç”Ÿæˆå¯¹åº”æ—¶é—´çš„å®ä½“ */
+	while (m_spawnIndex <= m_spawnQueue.size() - 1) {
+		const spawnEntry& entry = m_spawnQueue[m_spawnIndex];
+		/* åˆ¤å®šæ˜¯å¦è½®åˆ°å½“å‰å®ä½“ç”Ÿæˆã€‚*/
+		if (entry.timeMs - m_elapsedMs > 2000) break;
+
+		/* æ„é€ å¯¹åº”çš„GameEntity */
+		QPixmap pixmap(60, 60);
+		pixmap.fill(Qt::transparent);
+
+		//ä¾æ—§å ä½ï¼Œç­‰æœ‰ç¾æœ¯ç´ æäº†å†è¯´ww
+		QPainter p(&pixmap);
+		p.setBrush(QBrush(QColor("#888888")));
+		p.setPen(Qt::NoPen);
+		p.drawRect(0, 0, 60, 60);
+		p.end();
+
+		qreal curr_y = 400;
+		if (entry.type == "onset_kick" || entry.type == "hold_bass") curr_y = 600;
+		if (entry.type == "onset_snare" || entry.type == "hold_melody") curr_y = 200;
+		GameEntity *entity = new GameEntity(entry.type, pixmap, curr_y);
+		addItem(entity);
+		if (m_spawnIndex != m_spawnQueue.size() - 1)
+			m_spawnIndex++;
+	}
+
+	/* æ¨è¿›å·²ç”Ÿæˆçš„æ‰€æœ‰å®ä½“ */
+	advance();
+
+	/* æ¸…ç†é£å‡ºå±å¹•èŒƒå›´å†…çš„å®ä½“ */
+	QList<QGraphicsItem*> trash;
+	for (QGraphicsItem* item : items()) {
+		if (item->pos().x() < -100 && item->zValue() >= 0)
+			trash.append(item);
+	}
+
+	for (QGraphicsItem* item : trash) {
+		removeItem(item);
+		delete item;
+	}
+
+}
+
+Player* GameScene::get_player() {
+	return m_player;
 }

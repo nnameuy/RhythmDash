@@ -1,65 +1,65 @@
-#include "PauseOverlay.h"
-
-#include <QVBoxLayout>
-#include <QLabel>
-#include <QKeyEvent>
-
-PauseOverlay::PauseOverlay(QWidget* parent)
-	:QWidget(parent)
-{	
-	/* ¹¹ÔìÔÝÍ£½çÃæ²¼¾Ö */
-	hide();
-	setStyleSheet("background-color: rgba(0, 0, 0, 180);");
-	QVBoxLayout* layout = new QVBoxLayout(this);
-	layout->setAlignment(Qt::AlignCenter);
-
-	QLabel* title = new QLabel("ÓÎÏ·ÔÝÍ£");
-	title->setAlignment(Qt::AlignCenter);
-	title->setStyleSheet("font-size: 36px; color: white; font-weight: bold;");
-	
-	layout->setSpacing(25);
-	layout->addWidget(title);
-
-	/* Éè¼Æ°´Å¥ */
-	QString btnStyle = 
-		"QPushButton {"
-		" background: #FF6B35; color: white; font-size: 20px;"
-		" padding: 12px 40px; border: none; border-radius: 8px;"
-		" min-width: 200px;"
-		"}"
-		"QPushButton:hover { background: #FF8C5A; }";
-
-	m_resumeBtn = new QPushButton("¼ÌÐøÓÎÏ·£¨ESC£©");
-	m_resumeBtn->setStyleSheet(btnStyle);
-	m_resumeBtn->setCursor(Qt::PointingHandCursor);
-	connect(m_resumeBtn, &QPushButton::clicked, this, &PauseOverlay::hideOverlay);
-	layout->addWidget(m_resumeBtn, 0, Qt::AlignCenter);
-	layout->addSpacing(10);
-
-	m_quitBtn = new QPushButton("·µ»Ø²Ëµ¥");
-	m_quitBtn->setStyleSheet(btnStyle);
-	m_quitBtn->setCursor(Qt::PointingHandCursor);
-	connect(m_quitBtn, &QPushButton::clicked, this, &PauseOverlay::quitClicked);
-	layout->addWidget(m_quitBtn, 0, Qt::AlignCenter);
-	layout->addSpacing(10);
-}
-
-void PauseOverlay::showOverlay() {
-	if (parentWidget())
-		setGeometry(parentWidget()->rect());
-	show();
-	raise(); // °Ñµ±Ç°WidgetÌáµ½×î¸ß²ã
-	setFocus();
-}
-
-void PauseOverlay::hideOverlay() {
-	hide();
-	emit resumeClicked();
-}
-
-void PauseOverlay::keyPressEvent(QKeyEvent* event) {
-	if (event->key() == Qt::Key_Escape) {
-		hideOverlay();
-	}
-	QWidget::keyPressEvent(event);
+#include "PauseOverlay.h"
+
+#include <QVBoxLayout>
+#include <QLabel>
+#include <QKeyEvent>
+
+PauseOverlay::PauseOverlay(QWidget* parent)
+	:QWidget(parent)
+{	
+	/* æž„é€ æš‚åœç•Œé¢å¸ƒå±€ */
+	hide();
+	setStyleSheet("background-color: rgba(0, 0, 0, 180);");
+	QVBoxLayout* layout = new QVBoxLayout(this);
+	layout->setAlignment(Qt::AlignCenter);
+
+	QLabel* title = new QLabel("æ¸¸æˆæš‚åœ");
+	title->setAlignment(Qt::AlignCenter);
+	title->setStyleSheet("font-size: 36px; color: white; font-weight: bold;");
+	
+	layout->setSpacing(25);
+	layout->addWidget(title);
+
+	/* è®¾è®¡æŒ‰é’® */
+	QString btnStyle = 
+		"QPushButton {"
+		" background: #FF6B35; color: white; font-size: 20px;"
+		" padding: 12px 40px; border: none; border-radius: 8px;"
+		" min-width: 200px;"
+		"}"
+		"QPushButton:hover { background: #FF8C5A; }";
+
+	m_resumeBtn = new QPushButton("ç»§ç»­æ¸¸æˆï¼ˆESCï¼‰");
+	m_resumeBtn->setStyleSheet(btnStyle);
+	m_resumeBtn->setCursor(Qt::PointingHandCursor);
+	connect(m_resumeBtn, &QPushButton::clicked, this, &PauseOverlay::hideOverlay);
+	layout->addWidget(m_resumeBtn, 0, Qt::AlignCenter);
+	layout->addSpacing(10);
+
+	m_quitBtn = new QPushButton("è¿”å›žèœå•");
+	m_quitBtn->setStyleSheet(btnStyle);
+	m_quitBtn->setCursor(Qt::PointingHandCursor);
+	connect(m_quitBtn, &QPushButton::clicked, this, &PauseOverlay::quitClicked);
+	layout->addWidget(m_quitBtn, 0, Qt::AlignCenter);
+	layout->addSpacing(10);
+}
+
+void PauseOverlay::showOverlay() {
+	if (parentWidget())
+		setGeometry(parentWidget()->rect());
+	show();
+	raise(); // æŠŠå½“å‰Widgetæåˆ°æœ€é«˜å±‚
+	setFocus();
+}
+
+void PauseOverlay::hideOverlay() {
+	hide();
+	emit resumeClicked();
+}
+
+void PauseOverlay::keyPressEvent(QKeyEvent* event) {
+	if (event->key() == Qt::Key_Escape) {
+		hideOverlay();
+	}
+	QWidget::keyPressEvent(event);
 }

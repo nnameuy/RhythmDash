@@ -1,21 +1,21 @@
-#ifndef PLAYER_H
-#define PLAYER_H
-
-#include <QGraphicsPixmapItem>
-
-class Player : public QGraphicsPixmapItem {
-public:
-	explicit Player(QGraphicsItem* parent = nullptr);
-	void goUp();
-	void goDown();
-	void advance(int phase) override;
-
-private:
-	int m_direction = 0; // 0£ºË®Æ½£¬-1£ºÓÒÉÏ£¬1£ºÓÒÏÂ
-	static constexpr int V_SPEED = 8; // ´¹Ö±ËÙ¶È
-	static constexpr int BOUND_TOP_Y = 0; // ÉÏ±ß½ç
-	static constexpr int BOUND_BOTTOM_Y = 480; // ÏÂ±ß½ç
-	static constexpr int PLAYER_X = 270; // Íæ¼Ò¹Ì¶¨X
-	static constexpr int PLAYER_SIZE = 60; // Íæ¼Ò´óĞ¡
-};
+#ifndef PLAYER_H
+#define PLAYER_H
+
+#include <QGraphicsPixmapItem>
+
+class Player : public QGraphicsPixmapItem {
+public:
+	explicit Player(QGraphicsItem* parent = nullptr);
+	void goUp();
+	void goDown();
+	void advance(int phase) override;
+
+private:
+	int m_direction = 0; // 0ï¼šæ°´å¹³ï¼Œ-1ï¼šå³ä¸Šï¼Œ1ï¼šå³ä¸‹
+	static constexpr int V_SPEED = 8; // å‚ç›´é€Ÿåº¦
+	static constexpr int BOUND_TOP_Y = 0; // ä¸Šè¾¹ç•Œ
+	static constexpr int BOUND_BOTTOM_Y = 480; // ä¸‹è¾¹ç•Œ
+	static constexpr int PLAYER_X = 270; // ç©å®¶å›ºå®šX
+	static constexpr int PLAYER_SIZE = 60; // ç©å®¶å¤§å°
+};
 #endif

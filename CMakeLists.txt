@@ -4,6 +4,7 @@ project(RhythmDash VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
+add_compile_options(/utf-8)  # MSVC: 源码用 UTF-8 编码
 set(CMAKE_PREFIX_PATH "C:/Qt/6.11.1/msvc2022_64")
 
 find_package(Qt6 REQUIRED COMPONENTS
