@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(RhythmDash VERSION 0.1.0)
+
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_PREFIX_PATH "C:/Qt/6.11.1/msvc2022_64")
+
+find_package(Qt6 REQUIRED COMPONENTS
+    Widgets
+    Multimedia
+    Svg
+)
+
+add_executable(RhythmDash
+    src/main.cpp
+    src/MainWindow.h src/MainWindow.cpp
+    src/Player.h src/Player.cpp
+      "src/ScrollingBackground.h" "src/ScrollingBackground.cpp" "src/GameEntity.h" "src/GameEntity.cpp" "src/GameScene.h" "src/GameScene.cpp" "src/AudioPlayer.h" "src/AudioPlayer.cpp" "src/PauseOverlay.h" "src/PauseOverlay.cpp")
+
+target_link_libraries(RhythmDash PRIVATE
+    Qt6::Widgets
+    Qt6::Multimedia
+    Qt6::Svg
+)
+
