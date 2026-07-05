@@ -49,7 +49,7 @@ void GameParticle::advance(int phase) {
 	}
 }
 
-/* #1 粒子对象池：重置粒子状态以复用 */
+// 粒子对象池：重置粒子状态以复用
 void GameParticle::reset(qreal x, qreal y, qreal vx, qreal vy,
 	const QColor& color, int lifeMs, int size)
 {

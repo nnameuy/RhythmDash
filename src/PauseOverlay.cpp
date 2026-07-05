@@ -31,22 +31,22 @@ PauseOverlay::PauseOverlay(QWidget* parent)
 		" padding-top: 15px; padding-bottom: 9px;"
 		"}";
 
-	m_resumeBtn = new QPushButton("继续游戏（ESC）");
+	m_resumeBtn = new QPushButton("RESUME (ESC)");
 	m_resumeBtn->setStyleSheet(btnStyle);
 	m_resumeBtn->setCursor(Qt::PointingHandCursor);
 	connect(m_resumeBtn, &QPushButton::clicked, this, &PauseOverlay::hideOverlay);
 	layout->addWidget(m_resumeBtn, 0, Qt::AlignCenter);
 	layout->addSpacing(10);
 
-	m_quitBtn = new QPushButton("返回菜单");
+	m_quitBtn = new QPushButton("MAIN MENU");
 	m_quitBtn->setStyleSheet(btnStyle);
 	m_quitBtn->setCursor(Qt::PointingHandCursor);
 	connect(m_quitBtn, &QPushButton::clicked, this, &PauseOverlay::quitClicked);
 	layout->addWidget(m_quitBtn, 0, Qt::AlignCenter);
 	layout->addSpacing(16);
 
-	/* #8 音量滑块 */
-	m_volumeLabel = new QLabel(QString("音量: %1%").arg((int)(m_volume * 100)));
+	// 音量滑块
+	m_volumeLabel = new QLabel(QString("VOL: %1%").arg((int)(m_volume * 100)));
 	m_volumeLabel->setAlignment(Qt::AlignCenter);
 	m_volumeLabel->setStyleSheet(
 		"font-size: 10px; font-family: \"Press Start 2P\"; color: #AAAAAA; background: transparent;");
@@ -63,7 +63,7 @@ PauseOverlay::PauseOverlay(QWidget* parent)
 		"QSlider::sub-page:horizontal { background: #FF6B35; }");
 	connect(m_volumeSlider, &QSlider::valueChanged, this, [this](int val) {
 		m_volume = val / 100.0f;
-		m_volumeLabel->setText(QString("音量: %1%").arg(val));
+		m_volumeLabel->setText(QString("VOL: %1%").arg(val));
 		emit volumeChanged(m_volume);
 	});
 	layout->addWidget(m_volumeSlider, 0, Qt::AlignCenter);
@@ -73,7 +73,7 @@ PauseOverlay::PauseOverlay(QWidget* parent)
 void PauseOverlay::setVolume(float vol) {
 	m_volume = vol;
 	m_volumeSlider->setValue((int)(vol * 100));
-	m_volumeLabel->setText(QString("音量: %1%").arg((int)(vol * 100)));
+	m_volumeLabel->setText(QString("VOL: %1%").arg((int)(vol * 100)));
 }
 
 void PauseOverlay::showOverlay() {

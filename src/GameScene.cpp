@@ -100,9 +100,39 @@ bool GameScene::loadChart(const QString& jsonPath, const QString& audioPath) {
 	std::sort(m_spawnQueue.begin(), m_spawnQueue.end(),
 		[](const spawnEntry& a, const spawnEntry& b) { return a.timeMs < b.timeMs; });
 
+	// 同毫秒去重：优先保留可链类型（hihat/snare/melody），其次看 intensity
+	{
+		auto isPreferred = [](const QString& t) {
+			return t == "onset_hihat" || t == "onset_snare" || t == "hold_melody";
+		};
+		QVector<spawnEntry> deduped;
+		deduped.reserve(m_spawnQueue.size());
+		for (int i = 0; i < m_spawnQueue.size(); ) {
+			spawnEntry best = m_spawnQueue[i];
+			int j = i + 1;
+			while (j < m_spawnQueue.size() && m_spawnQueue[j].timeMs == best.timeMs) {
+				bool jPref = isPreferred(m_spawnQueue[j].type);
+				bool bestPref = isPreferred(best.type);
+				// 优先选可链类型；同优先级选高 intensity
+				if (jPref && !bestPref) {
+					best = m_spawnQueue[j];
+				} else if (jPref == bestPref && m_spawnQueue[j].intensity > best.intensity) {
+					best = m_spawnQueue[j];
+				}
+				j++;
+			}
+			deduped.append(best);
+			i = j;
+		}
+		m_spawnQueue = deduped;
+	}
+
 	// 填补高强度段中的异常空白
 	int originalCount = (int)m_spawnQueue.size();
 	fillIntensityGaps();
+
+	// 构建节拍链条（在空隙填充之后）
+	buildGemChains();
 
 	// 解析 macro_stream（预留）
 	QJsonArray macros = root["macro_stream"].toArray();
@@ -144,9 +174,13 @@ void GameScene::startGame() {
 
 	/* 重置防重叠追踪 */
 	m_lastSpawnMs = -1000;
+	m_lastEntitySpawnMs = -1000;
 	m_lastWasGround = true;
+	m_hitBounceMs = 0;
+	m_lastGemTimeMs = -9999;
+	m_airRipples.clear();
 
-	/* #4 #5 #6 重置新功能状态 */
+	// 重置新功能状态
 	m_macroIndex = 0;
 	m_macroEnergyDropMs = 0;
 	m_macroBuildupMs = 0;
@@ -156,12 +190,13 @@ void GameScene::startGame() {
 	m_nearMissCooldownMs = 0;
 	// 清理浮动文字
 	for (auto& ft : m_floatingTexts) {
-		if (ft.item) { removeItem(ft.item); delete ft.item; }
+		if (ft.item) { removeItem(ft.item); delete ft.item; ft.item = nullptr; }
 	}
 	m_floatingTexts.clear();
 	// 清理粒子池中仍在场景中的粒子
 	for (auto* p : m_particlePool) {
 		if (p->scene() == this) removeItem(p);
+		delete p;
 	}
 	m_particlePool.clear();
 
@@ -227,28 +262,9 @@ void GameScene::endGame() {
 	}
 	if (!views().isEmpty()) views().first()->setTransform(QTransform());
 
-	/* 清理所有游戏实体和粒子（保留背景层和玩家） */
-	QList<QGraphicsItem*> trash;
-	for (QGraphicsItem* item : items()) {
-		// 跳过背景层（zValue < 0）和玩家
-		if (item->zValue() < 0) continue;
-		if (item == m_player) continue;
-		trash.append(item);
-	}
-	for (QGraphicsItem* item : trash) {
-		removeItem(item);
-		// #1 粒子回收，非粒子直接 delete
-		GameParticle* p = dynamic_cast<GameParticle*>(item);
-		if (p) {
-			releaseParticle(p);
-		} else {
-			delete item;
-		}
-	}
-
-	/* 清理浮动文字 */
+	/* 清理浮动文字（必须在通用 item 清理之前，否则 ft.item 变野指针导致闪退） */
 	for (auto& ft : m_floatingTexts) {
-		if (ft.item) { removeItem(ft.item); delete ft.item; }
+		if (ft.item) { removeItem(ft.item); delete ft.item; ft.item = nullptr; }
 	}
 	m_floatingTexts.clear();
 
@@ -258,8 +274,19 @@ void GameScene::endGame() {
 		delete p;
 	}
 	m_particlePool.clear();
-}
 
+	/* 清理所有游戏实体（保留背景层和玩家） */
+	QList<QGraphicsItem*> trash;
+	for (QGraphicsItem* item : items()) {
+		if (item->zValue() < 0) continue;
+		if (item == m_player) continue;
+		trash.append(item);
+	}
+	for (QGraphicsItem* item : trash) {
+		removeItem(item);
+		delete item;
+	}
+}
 
 void GameScene::triggerHit() {
 	if (!m_player) return;
@@ -298,7 +325,7 @@ void GameScene::triggerHit() {
 			double angle = (double)i / 36.0 * 2.0 * 3.14159265;
 			qreal vx = std::cos(angle) * 3.0;
 			qreal vy = std::sin(angle) * 3.0;
-			GameParticle* rp = acquireParticle(ex, ey, vx, vy,  // #1 对象池
+			GameParticle* rp = acquireParticle(ex, ey, vx, vy,  // 对象池
 				QColor("#FFFFFF"), 350, 3);
 			rp->setZValue(11);
 			addItem(rp);
@@ -311,22 +338,11 @@ void GameScene::triggerHit() {
 			double angle = (double)i / 4.0 * 2.0 * 3.14159265 + 0.7854;
 			qreal vx = std::cos(angle) * 1.8;
 			qreal vy = std::sin(angle) * 1.8;
-			GameParticle* cp = acquireParticle(ex, ey, vx, vy,  // #1 对象池
+			GameParticle* cp = acquireParticle(ex, ey, vx, vy,  // 对象池
 				QColor("#FFFFFF"), 120, 5);
 			cp->setZValue(12);
 			addItem(cp);
 		}
-
-		/* 第 3 层：全屏微闪（冲击感） */
-		QGraphicsRectItem* flash = new QGraphicsRectItem(0, 0, 960, 540);
-		flash->setBrush(QColor(255, 255, 255, 35));
-		flash->setPen(Qt::NoPen);
-		flash->setZValue(20);
-		addItem(flash);
-		QTimer::singleShot(60, this, [this, flash]() {
-			removeItem(flash);
-			delete flash;
-		});
 
 		removeItem(closest);
 		delete closest;
@@ -339,7 +355,7 @@ void GameScene::triggerHit() {
 		int points = 100 * comboMultiplier(m_combo);
 		m_score += points;
 
-		/* #6 击中飘字：从宝石位置向上浮动 */
+		// 击中飘字：从宝石位置向上浮动
 		QString ptsText;
 		QColor ptsColor;
 		int mult = comboMultiplier(m_combo);
@@ -349,7 +365,7 @@ void GameScene::triggerHit() {
 		else                { ptsText = QString("+%1").arg(points); ptsColor = QColor("#FFFFFF"); }
 		spawnFloatingText(ex, ey - 10, ptsText, ptsColor);
 
-		/* #5 连击里程碑 */
+		// 连击里程碑
 		if (m_combo >= 50 && m_lastMilestoneCombo < 50) {
 			// 50 combo: HP 回复 + 金色光晕
 			m_lastMilestoneCombo = 50;
@@ -363,8 +379,21 @@ void GameScene::triggerHit() {
 			m_comboGlowMs = COMBO_GLOW_DURATION_MS;
 		}
 	} else {
-		/* 空挥反馈：微小白光闪烁（无惩罚） */
-		spawnParticleBurst(px, py, QColor("#AAAAAA"), 2);
+		/* 空击反馈：空气振动波纹 + 粒子 + 微震 */
+		// 1. 扩散波纹（在 drawForeground 中绘制）
+		AirRipple ripple;
+		ripple.x = px;
+		ripple.y = py;
+		ripple.elapsedMs = 0;
+		m_airRipples.append(ripple);
+		// 限制波纹数量
+		if (m_airRipples.size() > 6) m_airRipples.removeFirst();
+
+		// 2. 粒子爆发：8 个白/淡蓝粒子
+		spawnParticleBurst(px, py, QColor("#CCDDFF"), 8);
+
+		// 3. 微震（比碰撞震动轻）
+		if (m_shakeMs <= 0) m_shakeMs = 60;
 	}
 	m_player->playHitAnimation();
 }
@@ -379,10 +408,7 @@ void GameScene::tick() {
 		m_elapsedMs += TICK_INTERVAL_MS;
 	}
 
-
-	/* ============================================================
-	 * 死亡崩毁动画（HP 归零后播放 1.2 秒再弹出结算）
-	 * ============================================================ */
+	// 死亡崩毁动画（HP 归零后播放 1.2 秒再弹出结算）
 	if (m_deathAnimActive) {
 		m_deathAnimMs -= TICK_INTERVAL_MS;
 
@@ -444,7 +470,6 @@ void GameScene::tick() {
 		return;  // 死亡动画期间跳过所有正常逻辑
 	}
 
-
 	/* 倒计时递减（倒计时期间实体不生成） */
 	if (m_countdownActive) {
 		m_countdownMs -= TICK_INTERVAL_MS;
@@ -463,38 +488,75 @@ void GameScene::tick() {
 		const spawnEntry& entry = m_spawnQueue[m_spawnIndex];
 		/* 判定是否轮到当前实体生成 */
 		if (entry.timeMs - m_elapsedMs > SPAWN_LOOKAHEAD_MS) break;
-			/* 防重叠：记录上次生成信息 */
-			// 使用成员变量 m_m_lastSpawnMs / m_m_lastWasGround（在 startGame() 中重置）
 
-		/* === 击打型宝石（约 20% 概率） === */
-		if (shouldBeHitGem(entry.type)) {
-			QColor gemColor = randomHitGemColor();
-			GemShape shape = static_cast<GemShape>(rand() % static_cast<int>(GemShape::Count));
+		/* 防重叠：记录上次生成信息 */
+		// 使用成员变量 m_lastSpawnMs / m_lastWasGround（在 startGame() 中重置）
+
+		// 击打型宝石（链条成员强制变宝石，否则按概率）
+		const GemChain* chain = findChainForIndex(m_spawnIndex);
+		bool isGem = chain != nullptr || shouldBeHitGem(entry.type);
+
+		/* MIN_SPAWN_INTERVAL 仅对三角障碍物执行，gem 豁免 */
+		if (!isGem && entry.timeMs - m_lastEntitySpawnMs < MIN_SPAWN_INTERVAL_MS
+			&& m_lastEntitySpawnMs > 0) {
+			m_spawnIndex++;
+			continue;
+		}
+
+		if (isGem) {
+			QColor gemColor;
+			GemShape shape;
+			qreal gemY;
+
+			if (chain) {
+				// 链条成员：使用链共享属性 + 波形 Y
+				gemColor = chain->gemColor;
+				shape = GemShape::Diamond;  // 链条一律球形
+				gemY = calcChainGemY(*chain, m_spawnIndex);
+				// 钳位 Y 到安全范围
+				if (gemY < 80.0) gemY = 80.0;
+				if (gemY > 460.0) gemY = 460.0;
+			} else {
+				// 独立宝石：方形=单点标识，颜色共享或随机
+				shape = GemShape::Square;
+				if (entry.timeMs - m_lastGemTimeMs < GEM_STYLE_SHARE_MS) {
+					gemColor = m_lastGemColor;
+				} else {
+					gemColor = randomHitGemColor();
+				}
+				qreal safeTop = 80.0;
+				qreal safeBottom = 460.0;
+				if (m_lastWasGround && qAbs(entry.timeMs - m_lastSpawnMs) < 300) safeBottom = 380.0;
+				if (!m_lastWasGround && qAbs(entry.timeMs - m_lastSpawnMs) < 300) safeTop = 160.0;
+				qreal range = safeBottom - safeTop;
+				if (range < 100) range = 200;
+				gemY = safeTop + (rand() % (int)range);
+			}
+
+			// 记录本次 gem 样式供后续共享
+			m_lastGemColor = gemColor;
+			m_lastGemShape = shape;
+			m_lastGemTimeMs = entry.timeMs;
+
 			int gemScale = 4 + rand() % 3;
-			QPixmap gemPixmap = getCachedGemPixmap(gemColor, shape, gemScale);  // #3 缓存复用
+			QPixmap gemPixmap = getCachedGemPixmap(gemColor, shape, gemScale);
 
-			// 屏幕中央区域随机 Y（避免与三角重叠）
-			qreal safeTop = 80.0;
-			qreal safeBottom = 460.0;
-			if (m_lastWasGround && qAbs(entry.timeMs - m_lastSpawnMs) < 300) safeBottom = 380.0;
-			if (!m_lastWasGround && qAbs(entry.timeMs - m_lastSpawnMs) < 300) safeTop = 160.0;
-			qreal range = safeBottom - safeTop;
-			if (range < 100) range = 200;
-			qreal gemY = safeTop + (rand() % (int)range);
 			GameEntity* gem = new GameEntity(entry.type, gemPixmap,
 				gemY, gemY, 0, GameEntity::Hit);
 			addItem(gem);
+				gem->setZValue(6);  // 宝石在拖尾粒子之上、爆发粒子之下
 
 			// 宝石生成粒子（亮白/金色）
 			qreal burstX = gem->pos().x() + gemPixmap.width() / 2.0;
 			qreal burstY = gem->pos().y() + gemPixmap.height() / 2.0;
 			spawnParticleBurst(burstX, burstY, QColor("#FFFFFF"), 4);
 
+			m_lastEntitySpawnMs = entry.timeMs;
 			m_spawnIndex++;
 			continue;
 		}
 
-		/* === 避让型三角障碍物 === */
+		// 避让型三角障碍物
 		/* 决定障碍物方向（地面/天花板） */
 		bool onGround = isGroundType(entry.type);
 
@@ -502,7 +564,7 @@ void GameScene::tick() {
 		bool hasOpposingInBatch = false;
 		for (int peek = m_spawnIndex + 1; peek < m_spawnQueue.size(); peek++) {
 			if (m_spawnQueue[peek].timeMs != entry.timeMs) break;
-			if (shouldBeHitGem(m_spawnQueue[peek].type)) continue;
+			if (shouldBeHitGem(m_spawnQueue[peek].type) || isInGemChain(peek)) continue;
 			if (isGroundType(m_spawnQueue[peek].type) != onGround) {
 				hasOpposingInBatch = true;
 				break;
@@ -524,9 +586,9 @@ void GameScene::tick() {
 			baseW = static_cast<int>(baseW * 1.30);
 			triH  = static_cast<int>(triH  * 0.75);
 		} else if (variantRoll < 95) {
-			// 20% 瘦长三角：底边收窄、高度拉长
+			// 20% 瘦长三角：底边收窄、高度拉长（高度乘数从 1.30 降至 1.15 防止超过半屏）
 			baseW = static_cast<int>(baseW * 0.75);
-			triH  = static_cast<int>(triH  * 1.30);
+			triH  = static_cast<int>(triH  * 1.15);
 		} else {
 			// 5% 偏斜三角：顶点侧移
 			skewVal = (rand() % 2 == 0) ? 0.22 : -0.22;
@@ -535,7 +597,7 @@ void GameScene::tick() {
 		if (baseW < 6)  baseW = 6;
 		if (baseW > 47) baseW = 47;
 		if (triH  < 6)  triH  = 6;
-		if (triH  > 47) triH  = 47;
+		if (triH  > 40) triH  = 40;  // 防止超过半屏高度
 
 		/* 同批尖对尖强制缩小：确保通道 ≥ MIN_CHANNEL_WIDTH */
 		if (hasOpposingInBatch) {
@@ -601,9 +663,11 @@ void GameScene::tick() {
 			entity->moveBy(offsetX, 0);
 		}
 		m_lastSpawnMs = entry.timeMs;
+		m_lastEntitySpawnMs = entry.timeMs;  // MIN_SPAWN_INTERVAL 追踪
 		m_lastWasGround = onGround;
 
 		addItem(entity);
+			entity->setZValue(6);  // 三角在拖尾粒子之上、爆发粒子之下
 
 		/* 障碍物生成时爆发闪光粒子 */
 		qreal burstX = entity->pos().x() + pixmap.width() / 2.0;
@@ -625,20 +689,54 @@ void GameScene::tick() {
 	if (!m_gameOver)
 		checkGameOver();
 
-	/* 屏幕震动效果 */
-	if (m_shakeMs > 0) {
-		m_shakeMs -= TICK_INTERVAL_MS;
+	/* 屏幕震动 + 击中回弹 */
+	{
+		bool hasShake = m_shakeMs > 0;
+		bool hasBounce = m_hitBounceMs > 0;
+
+		if (hasShake) m_shakeMs -= TICK_INTERVAL_MS;
+		if (hasBounce) m_hitBounceMs -= TICK_INTERVAL_MS;
+
 		QList<QGraphicsView*> viewList = views();
-		if (!viewList.isEmpty()) {
+		if (!viewList.isEmpty() && (hasShake || hasBounce)) {
 			QGraphicsView* view = viewList.first();
-			int intensity = m_shakeMs > 100 ? 4 : 2;
-			int dx = (rand() % (intensity * 2 + 1)) - intensity;
-			int dy = (rand() % (intensity * 2 + 1)) - intensity;
-			view->setTransform(QTransform::fromTranslate(dx, dy));
-			if (m_shakeMs <= 0) {
-				view->setTransform(QTransform());  // 震动结束，复位
+			QTransform tf;
+
+			// 震动平移
+			if (hasShake) {
+				int intensity = m_shakeMs > 100 ? 4 : 2;
+				int dx = (rand() % (intensity * 2 + 1)) - intensity;
+				int dy = (rand() % (intensity * 2 + 1)) - intensity;
+				tf = QTransform::fromTranslate(dx, dy);
+			}
+
+			// 击中回弹缩放
+			if (hasBounce) {
+				double progress = (double)m_hitBounceMs / HIT_BOUNCE_DURATION_MS;
+				// 从 1.03 线性回弹到 1.0
+				double s = 1.0 + (HIT_BOUNCE_SCALE - 1.0) * progress;
+				QTransform scaleTf = QTransform::fromScale(s, s);
+				// 以屏幕中心为缩放原点
+				tf = QTransform::fromTranslate(-480, -270)
+					* scaleTf
+					* QTransform::fromTranslate(480, 270)
+					* tf;
+			}
+
+			view->setTransform(tf);
+		} else if (!hasShake && !hasBounce) {
+			QList<QGraphicsView*> viewList2 = views();
+			if (!viewList2.isEmpty()) {
+				viewList2.first()->setTransform(QTransform());
 			}
 		}
+	}
+
+	/* 更新空击波纹计时 */
+	for (int i = m_airRipples.size() - 1; i >= 0; i--) {
+		m_airRipples[i].elapsedMs += TICK_INTERVAL_MS;
+		if (m_airRipples[i].elapsedMs > AirRipple::DURATION_MS)
+			m_airRipples.removeAt(i);
 	}
 
 	/* 科技风三角拖尾粒子 */
@@ -666,7 +764,7 @@ void GameScene::tick() {
 		qreal tvx = -1.5 - (rand() % 100) / 100.0;  // 向左 1.5~2.5
 		qreal tvy = -m_player->direction() * (1.0 + (rand() % 100) / 100.0); // 反方向
 		GameParticle* tp = acquireParticle(px, py, tvx, tvy,
-			QColor("#AADDFF"), 250 + rand() % 200, 2 + rand() % 3);  // #1 对象池
+			QColor("#AADDFF"), 250 + rand() % 200, 2 + rand() % 3);  // 对象池
 		tp->setZValue(5); // 在实体下层
 		addItem(tp);
 	}
@@ -709,7 +807,7 @@ void GameScene::tick() {
 	}
 	for (QGraphicsItem* item : trash) {
 		removeItem(item);
-		// #1 粒子对象池：粒子回收复用，非粒子实体直接 delete
+		// 粒子对象池：粒子回收复用，非粒子实体直接 delete
 		GameParticle* p = dynamic_cast<GameParticle*>(item);
 		if (p) {
 			releaseParticle(p);
@@ -718,24 +816,24 @@ void GameScene::tick() {
 		}
 	}
 
-	/* #6 更新浮动文字 */
+	// 更新浮动文字
 	updateFloatingTexts();
 
-	/* #4 处理 macro_stream 事件 */
+	// 处理 macro_stream 事件
 	if (!m_countdownActive && !m_gameOver)
 		processMacroEvents();
 
-	/* #12 近身闪避粒子 */
+	// 近身闪避粒子
 	if (!m_countdownActive && !m_gameOver)
 		checkNearMisses();
 
-	/* #5 连击光晕递减 */
+	// 连击光晕递减
 	if (m_comboGlowMs > 0) {
 		m_comboGlowMs -= TICK_INTERVAL_MS;
 		if (m_comboGlowMs < 0) m_comboGlowMs = 0;
 	}
 
-	/* #4 macro 特效递减 */
+	// macro 特效递减
 	if (m_macroEnergyDropMs > 0) {
 		m_macroEnergyDropMs -= TICK_INTERVAL_MS;
 		if (m_macroEnergyDropMs < 0) m_macroEnergyDropMs = 0;
@@ -749,7 +847,7 @@ void GameScene::tick() {
 		if (m_macroSilenceMs < 0) m_macroSilenceMs = 0;
 	}
 
-	/* #12 近身闪避冷却递减 */
+	// 近身闪避冷却递减
 	if (m_nearMissCooldownMs > 0) {
 		m_nearMissCooldownMs -= TICK_INTERVAL_MS;
 		if (m_nearMissCooldownMs < 0) m_nearMissCooldownMs = 0;
@@ -760,12 +858,12 @@ Player* GameScene::get_player() {
 	return m_player;
 }
 
-/* #8 音量控制 */
+// 音量控制
 void GameScene::setVolume(float volume) {
 	if (m_audio) m_audio->setVolume(volume);
 }
 
-/* === 类型 + 强度 → 颜色映射 === */
+// 类型 + 强度 → 颜色映射
 QColor GameScene::colorForType(const QString& type, double intensity) {
 	QColor base;
 	if (type == "onset_kick")      base = QColor("#CC4444");  // 红
@@ -785,7 +883,7 @@ QColor GameScene::colorForType(const QString& type, double intensity) {
 		return base;                    // 中强度：标准色
 }
 
-/* === 类型 + 强度 → 三角底宽和高度 === */
+// 类型 + 强度 → 三角底宽和高度
 void GameScene::getTriangleParams(const QString& type, double intensity, int& baseW, int& height) {
 	// 基准参数（48×48 网格内，加大尺寸构建折线通道）
 	if (type == "onset_kick")      { baseW = 36; height = 28; }
@@ -816,7 +914,7 @@ void GameScene::fillIntensityGaps() {
 	if (m_spawnQueue.size() < 3) return;
 
 	constexpr qint64 WINDOW_MS = 2000;       // 密度检测窗口
-	constexpr qint64 MIN_GAP_MS = 400;       // 小于此值不算"空白"
+	constexpr qint64 MIN_GAP_MS = 500;       // 小于此值不算"空白"
 	constexpr qint64 MAX_GAP_MS = 3000;      // 超过此值视为自然休息，不填
 	constexpr double DENSE_THRESHOLD = 0.4;   // 密度高于此值才算高强度段
 	constexpr double FULL_DENSITY = 26.0;     // 满密度参考（200BPM 16分 = 26个/2000ms）
@@ -850,8 +948,8 @@ void GameScene::fillIntensityGaps() {
 	// 在检测到的空白中插入填充物件
 	QVector<spawnEntry> extras;
 	for (const GapInfo& g : gapsToFill) {
-		// 约每 200ms 插入一个，最多 4 个
-		int n = qMin(static_cast<int>(g.gapMs / 200), 4);
+		// 约每 350ms 插入一个，最多 2 个
+		int n = qMin(static_cast<int>(g.gapMs / 280), 3);
 		for (int j = 0; j < n; j++) {
 			qint64 t = g.startMs + g.gapMs * (j + 1) / (n + 1);
 
@@ -884,7 +982,7 @@ void GameScene::fillIntensityGaps() {
 		[](const spawnEntry& a, const spawnEntry& b) { return a.timeMs < b.timeMs; });
 }
 
-/* === 地面 / 天花板归属（带交替逻辑） === */
+// 地面 / 天花板归属（带交替逻辑）
 bool GameScene::isGroundType(const QString& type) {
 	// 重型声音偏向地面，轻亮声音偏向天花板
 		if (type == "onset_kick" || type == "hold_bass")
@@ -910,7 +1008,7 @@ bool GameScene::isGroundType(const QString& type) {
 	return (m_spawnCounter % 2 == 0);
 }
 
-/* === 粒子爆发（障碍物生成闪光） === */
+// 粒子爆发（障碍物生成闪光）
 void GameScene::spawnParticleBurst(qreal x, qreal y, const QColor& color, int count) {
 	for (int i = 0; i < count; i++) {
 		// 随机速度（向四周散开）
@@ -923,25 +1021,122 @@ void GameScene::spawnParticleBurst(qreal x, qreal y, const QColor& color, int co
 		int lifeMs = 300 + rand() % 400;  // 300~700ms
 		int size = 2 + rand() % 4;        // 2~5px
 
-		GameParticle* p = acquireParticle(x, y, vx, vy, color, lifeMs, size);  // #1 对象池
+		GameParticle* p = acquireParticle(x, y, vx, vy, color, lifeMs, size);  // 对象池
 		addItem(p);
 	}
 }
 
-/* === 击打型宝石概率判定 === */
+// 击打型宝石概率判定
 bool GameScene::shouldBeHitGem(const QString& type) {
 	// 轻亮的声音更容易变成宝石
 	int chance = 0;
-	if (type == "onset_hihat")    chance = 40;  // 40%
-	else if (type == "onset_snare") chance = 20;  // 20%
-	else if (type == "hold_melody") chance = 30;  // 30%
-	else if (type == "onset_crash") chance = 15;  // 15%
-	else                          chance = 5;    // 重型声音很少变宝石
+	if (type == "onset_hihat")    chance = 80;  // 80%
+	else if (type == "onset_snare") chance = 65;  // 65%
+	else if (type == "hold_melody") chance = 75;  // 75%
+	else if (type == "onset_crash") chance = 55;  // 55%
+	else                          chance = 35;   // 35% (kick/bass)
 
 	return (rand() % 100) < chance;
 }
 
-/* === 随机宝石颜色 === */
+// 构建节拍链条
+void GameScene::buildGemChains() {
+	m_gemChains.clear();
+	if (m_spawnQueue.size() < CHAIN_MIN_LENGTH) return;
+
+	// 只有这些类型适合组成链条
+	auto isChainable = [](const QString& t) {
+		return t == "onset_hihat" || t == "onset_snare" || t == "hold_melody";
+	};
+
+	int i = 0;
+	while (i < (int)m_spawnQueue.size()) {
+		const spawnEntry& start = m_spawnQueue[i];
+		if (!isChainable(start.type)) { i++; continue; }
+
+		// 向后扫描连续的可链实体
+		int chainEnd = i;
+		for (int j = i + 1; j < (int)m_spawnQueue.size(); j++) {
+			const spawnEntry& next = m_spawnQueue[j];
+			if (!isChainable(next.type)) break;
+			if (next.timeMs - m_spawnQueue[chainEnd].timeMs > CHAIN_MAX_GAP_MS) break;
+			chainEnd = j;
+		}
+
+		int chainLen = chainEnd - i + 1;
+		if (chainLen >= CHAIN_MIN_LENGTH) {
+			GemChain chain;
+			chain.startIndex = i;
+			chain.endIndex = chainEnd;
+			chain.baseY = 150.0 + (rand() % 241);  // 150~390，留出波形空间
+			chain.gemColor = randomHitGemColor();
+			chain.gemShape = static_cast<GemShape>(rand() % static_cast<int>(GemShape::Count));
+
+			// 随机方向模式：20% 平坦，30% 上坡，30% 下坡，20% 正弦波
+			int dirRoll = rand() % 100;
+			if (dirRoll < 20) {
+				chain.direction = ChainDirection::Flat;
+				chain.yRange = 0;
+			} else if (dirRoll < 50) {
+				chain.direction = ChainDirection::SlopeUp;
+				chain.yRange = 40.0;
+			} else if (dirRoll < 80) {
+				chain.direction = ChainDirection::SlopeDown;
+				chain.yRange = 40.0;
+			} else {
+				chain.direction = ChainDirection::SineWave;
+				chain.yRange = 20.0;
+			}
+
+			m_gemChains.append(chain);
+			i = chainEnd + 1;
+		} else {
+			i++;
+		}
+	}
+
+	m_chainsBuilt = true;
+	qDebug() << "[GameScene] Built" << m_gemChains.size() << "gem chains";
+}
+
+bool GameScene::isInGemChain(int spawnIndex) const {
+	for (const auto& c : m_gemChains) {
+		if (spawnIndex >= c.startIndex && spawnIndex <= c.endIndex) return true;
+	}
+	return false;
+}
+
+const GemChain* GameScene::findChainForIndex(int spawnIndex) const {
+	for (const auto& c : m_gemChains) {
+		if (spawnIndex >= c.startIndex && spawnIndex <= c.endIndex) return &c;
+	}
+	return nullptr;
+}
+
+qreal GameScene::calcChainGemY(const GemChain& chain, int spawnIndex) const {
+	int total = chain.endIndex - chain.startIndex;
+	if (total <= 0) return chain.baseY;
+
+	double t = (double)(spawnIndex - chain.startIndex) / (double)total;
+
+	switch (chain.direction) {
+	case ChainDirection::Flat:
+		return chain.baseY;
+	case ChainDirection::SlopeUp:
+		// Y 从 baseY 渐变到 baseY - yRange（向上）
+		return chain.baseY - chain.yRange * t;
+	case ChainDirection::SlopeDown:
+		// Y 从 baseY 渐变到 baseY + yRange（向下）
+		return chain.baseY + chain.yRange * t;
+	case ChainDirection::SineWave:
+		// 围绕 baseY 做正弦摆动
+		return chain.baseY + chain.yRange * std::sin(t * 3.14159265 * 2.0);
+	default:
+		return chain.baseY;
+	}
+}
+
+// 随机宝石颜色
 QColor GameScene::randomHitGemColor() {
 	static const QColor colors[] = {
 		QColor("#FFD700"),  // 金色
@@ -954,9 +1149,7 @@ QColor GameScene::randomHitGemColor() {
 	return colors[idx];
 }
 
-/* ============================================================
- * 绘制背景（含倒计时像素数字）
- * ============================================================ */
+// 绘制背景（含倒计时像素数字）
 void GameScene::drawBackground(QPainter* painter, const QRectF& rect) {
 	// 先绘制默认背景
 	QGraphicsScene::drawBackground(painter, rect);
@@ -995,9 +1188,7 @@ void GameScene::drawBackground(QPainter* painter, const QRectF& rect) {
 	}
 }
 
-/* ============================================================
- * 像素数字渲染（5×3 网格，每个像素点放大 size 倍）
- * ============================================================ */
+// 像素数字渲染（5×3 网格，每个像素点放大 size 倍）
 void GameScene::drawPixelNumber(QPainter* p, int num, int cx, int cy, int size, int alpha) {
 	// 5×3 像素数字定义（标准七段式简化版）
 	// 每个数字用一个 15-bit 的位图表示 (3宽 × 5高)
@@ -1035,10 +1226,7 @@ void GameScene::drawPixelNumber(QPainter* p, int num, int cx, int cy, int size, 
 	}
 }
 
-
-/* ============================================================
- * 连击倍率
- * ============================================================ */
+// 连击倍率
 int GameScene::comboMultiplier(int combo) {
 	if (combo >= 50) return 4;
 	if (combo >= 25) return 3;
@@ -1046,9 +1234,7 @@ int GameScene::comboMultiplier(int combo) {
 	return 1;
 }
 
-/* ============================================================
- * 碰撞检测：玩家 vs Dodge 三角
- * ============================================================ */
+// 碰撞检测：玩家 vs Dodge 三角
 void GameScene::checkCollisions() {
 	if (!m_player || m_player->isInvincible()) return;
 
@@ -1090,9 +1276,7 @@ void GameScene::checkCollisions() {
 	}
 }
 
-/* ============================================================
- * 游戏结束检测
- * ============================================================ */
+// 游戏结束检测
 void GameScene::checkGameOver() {
 	if (m_gameOver) return;
 	if (m_player && m_player->hp() <= 0) {
@@ -1104,9 +1288,7 @@ void GameScene::checkGameOver() {
 	}
 }
 
-/* ============================================================
- * 像素爱心图标（8x8 网格）
- * ============================================================ */
+// 像素爱心图标（8x8 网格）
 QPixmap GameScene::makeHeartIcon(bool filled, int scale) {
 	constexpr int G = 8;
 	constexpr QRgb T = 0x00000000;
@@ -1144,9 +1326,7 @@ QPixmap GameScene::makeHeartIcon(bool filled, int scale) {
 	return pixmap;
 }
 
-/* ============================================================
- * 绘制 HP 心形 + 连击 HUD
- * ============================================================ */
+// 绘制 HP 心形 + 连击 HUD
 void GameScene::drawHP(QPainter* painter) {
 	if (!m_player) return;
 	int hp = m_player->hp();
@@ -1176,14 +1356,32 @@ void GameScene::drawHP(QPainter* painter) {
 	}
 }
 
-/* ============================================================
- * 前景绘制（HP + 连击 HUD）
- * ============================================================ */
+// 前景绘制（HP + 连击 HUD）
 void GameScene::drawForeground(QPainter* painter, const QRectF& rect) {
 	QGraphicsScene::drawForeground(painter, rect);
 	drawHP(painter);
 
-	/* #7 歌曲进度条（顶部细线） */
+	/* 空击波纹：扩散圆环 */
+	for (const AirRipple& ripple : m_airRipples) {
+		double progress = (double)ripple.elapsedMs / AirRipple::DURATION_MS;
+		if (progress >= 1.0) continue;
+		double fadeOut = 1.0 - progress;
+		// 半径从 10px 扩散到 80px
+		qreal radius = 10.0 + progress * 70.0;
+		// 3 个同心圆环
+		for (int ring = 0; ring < 3; ring++) {
+			qreal r = radius - ring * 12.0;
+			if (r < 2.0) continue;
+			int alpha = (int)(fadeOut * (60 - ring * 15));
+			if (alpha < 5) continue;
+			painter->setPen(Qt::NoPen);
+			painter->setBrush(Qt::NoBrush);
+			painter->setPen(QPen(QColor(200, 210, 255, alpha), 2.0));
+			painter->drawEllipse(QPointF(ripple.x, ripple.y), r, r);
+		}
+	}
+
+	// 歌曲进度条（顶部细线）
 	if (m_songDurationMs > 0 && !m_countdownActive) {
 		double progress = (double)m_elapsedMs / m_songDurationMs;
 		if (progress > 1.0) progress = 1.0;
@@ -1205,21 +1403,21 @@ void GameScene::drawForeground(QPainter* painter, const QRectF& rect) {
 		painter->fillRect(barW, 0, 960 - barW, 3, QColor(40, 40, 60, 120));
 	}
 
-	/* #4 energy_drop 闪白覆盖 */
+	// energy_drop 闪白覆盖
 	if (m_macroEnergyDropMs > 0) {
 		double alphaFactor = (double)m_macroEnergyDropMs / MACRO_FLASH_MS;
 		int alpha = (int)(alphaFactor * 60);
 		painter->fillRect(rect, QColor(255, 255, 255, alpha));
 	}
 
-	/* #4 silence_gap 暗化覆盖 */
+	// silence_gap 暗化覆盖
 	if (m_macroSilenceMs > 0) {
 		double alphaFactor = (double)m_macroSilenceMs / MACRO_SILENCE_MS;
 		int alpha = (int)((1.0 - alphaFactor) * 80);
 		painter->fillRect(rect, QColor(0, 0, 0, alpha));
 	}
 
-	/* #4 energy_buildup 边缘发光 */
+	// energy_buildup 边缘发光
 	if (m_macroBuildupMs > 0) {
 		double alphaFactor = (double)m_macroBuildupMs / MACRO_BUILDUP_MS;
 		int alpha = (int)(alphaFactor * 50);
@@ -1228,7 +1426,7 @@ void GameScene::drawForeground(QPainter* painter, const QRectF& rect) {
 		painter->fillRect(0, 536, 960, 4, glowC);
 	}
 
-	/* #5 连击里程碑金色边框光晕 */
+	// 连击里程碑金色边框光晕
 	if (m_comboGlowMs > 0) {
 		double alphaFactor = (double)m_comboGlowMs / COMBO_GLOW_DURATION_MS;
 		int alpha = (int)(alphaFactor * 80);
@@ -1238,6 +1436,22 @@ void GameScene::drawForeground(QPainter* painter, const QRectF& rect) {
 		painter->fillRect(0, 535, 960, 5, glowC);
 		painter->fillRect(0, 0, 5, 540, glowC);
 		painter->fillRect(955, 0, 5, 540, glowC);
+	}
+
+	/* 残血警告（HP == 1 时红色脉冲闪烁） */
+	if (m_player && m_player->hp() == 1 && !m_deathAnimActive) {
+		double phase = (double)(m_elapsedMs % 800) / 800.0;
+		double alphaFactor = 0.5 + 0.5 * std::sin(phase * 3.14159265 * 2.0);
+		// 全屏红色覆盖：alpha 在 0 到 40 之间波动
+		int flashAlpha = static_cast<int>(alphaFactor * 40);
+		painter->fillRect(rect, QColor(255, 0, 0, flashAlpha));
+		// 四边红色边框脉冲：alpha 在 10 到 50 之间
+		int borderAlpha = static_cast<int>(alphaFactor * 40 + 10);
+		QColor borderC(255, 30, 30, borderAlpha);
+		painter->fillRect(0, 0, 960, 2, borderC);
+		painter->fillRect(0, 538, 960, 2, borderC);
+		painter->fillRect(0, 0, 2, 540, borderC);
+		painter->fillRect(958, 0, 2, 540, borderC);
 	}
 
 	/* 死亡动画红色闪屏覆盖 */
@@ -1250,9 +1464,7 @@ void GameScene::drawForeground(QPainter* painter, const QRectF& rect) {
 	}
 }
 
-/* ============================================================
- * #6 浮动文字：生成 + 更新
- * ============================================================ */
+// 浮动文字：生成 + 更新
 void GameScene::spawnFloatingText(qreal x, qreal y, const QString& text, const QColor& color) {
 	QGraphicsSimpleTextItem* item = new QGraphicsSimpleTextItem(text);
 	QFont font("Press Start 2P", 9);
@@ -1290,9 +1502,7 @@ void GameScene::updateFloatingTexts() {
 	}
 }
 
-/* ============================================================
- * #4 macro_stream 节拍同步特效处理
- * ============================================================ */
+// macro_stream 节拍同步特效处理
 void GameScene::processMacroEvents() {
 	while (m_macroIndex < m_macroQueue.size()) {
 		const MacroEntry& macro = m_macroQueue[m_macroIndex];
@@ -1314,9 +1524,7 @@ void GameScene::processMacroEvents() {
 	}
 }
 
-/* ============================================================
- * #12 近身闪避粒子
- * ============================================================ */
+// 近身闪避粒子
 void GameScene::checkNearMisses() {
 	if (!m_player || m_nearMissCooldownMs > 0) return;
 
@@ -1359,9 +1567,7 @@ void GameScene::checkNearMisses() {
 	}
 }
 
-/* ============================================================
- * #1 粒子对象池
- * ============================================================ */
+// 粒子对象池
 GameParticle* GameScene::acquireParticle(qreal x, qreal y, qreal vx, qreal vy,
 	const QColor& color, int lifeMs, int size)
 {

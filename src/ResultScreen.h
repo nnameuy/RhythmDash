@@ -7,7 +7,7 @@
 #include <QTimer>
 #include <QVector>
 
-/* #9 结算粒子 */
+// 结算粒子
 struct ResultParticle {
 	qreal x, y, vx, vy;
 	QColor color;
@@ -35,10 +35,10 @@ signals:
 	void menuClicked();
 
 protected:
-	void paintEvent(QPaintEvent* event) override;  // #9 粒子绘制
+	void paintEvent(QPaintEvent* event) override;  // 粒子绘制
 
 private slots:
-	void animTick();  // #9 评级动画帧
+	void animTick();  // 评级动画帧
 
 private:
 	QLabel* m_titleLabel;
@@ -53,7 +53,7 @@ private:
 	QLabel* m_newBestLabel;
 	static QColor gradeColor(const QString& grade);
 
-	/* #9 评级弹入动画 */
+	// 评级弹入动画
 	QTimer* m_animTimer = nullptr;
 	int m_animPhase = 0;          // 0=等待, 1=弹入中, 2=完成
 	int m_animFrame = 0;

@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QRandomGenerator>
 #include <cmath>
+#include "MenuParticles.h"
 
 ResultScreen::ResultScreen(QWidget* parent)
 	: QWidget(parent)
@@ -104,19 +105,23 @@ ResultScreen::ResultScreen(QWidget* parent)
 		" padding-top: 15px; padding-bottom: 9px;"
 		"}";
 
-	m_retryBtn = new QPushButton("再来一次");
+	m_retryBtn = new QPushButton("RETRY");
 	m_retryBtn->setStyleSheet(btnBase);
 	m_retryBtn->setCursor(Qt::PointingHandCursor);
 	connect(m_retryBtn, &QPushButton::clicked, this, &ResultScreen::retryClicked);
 	lay->addWidget(m_retryBtn, 0, Qt::AlignCenter);
 
-	m_menuBtn = new QPushButton("返回菜单");
+	m_menuBtn = new QPushButton("MAIN MENU");
 	m_menuBtn->setStyleSheet(btnBase);
 	m_menuBtn->setCursor(Qt::PointingHandCursor);
 	connect(m_menuBtn, &QPushButton::clicked, this, &ResultScreen::menuClicked);
 	lay->addWidget(m_menuBtn, 0, Qt::AlignCenter);
 
 	outerLayout->addWidget(panel);
+
+	// 背景粒子装饰
+	MenuParticleOverlay* particles = new MenuParticleOverlay(this);
+	particles->start();
 }
 
 void ResultScreen::showResults(const QString& songTitle, const QString& difficulty,
@@ -168,7 +173,7 @@ void ResultScreen::showResults(const QString& songTitle, const QString& difficul
 		m_newBestLabel->setText("");
 	}
 
-	/* #9 评级弹入动画 */
+	// 评级弹入动画
 	m_animPhase = 1;
 	m_animFrame = 0;
 	m_resultParticles.clear();
@@ -188,7 +193,7 @@ void ResultScreen::showResults(const QString& songTitle, const QString& difficul
 }
 
 QString ResultScreen::calcGrade(double accuracy, bool completed) {
-	if (!completed) return "D";
+	Q_UNUSED(completed);
 	if (accuracy >= 95.0) return "S";
 	if (accuracy >= 85.0) return "A";
 	if (accuracy >= 70.0) return "B";
@@ -204,9 +209,7 @@ QColor ResultScreen::gradeColor(const QString& grade) {
 	return QColor("#FF4444"); // D
 }
 
-/* ============================================================
- * #9 评级弹入动画 + S 评级庆祝粒子
- * ============================================================ */
+// 评级弹入动画 + S 评级庆祝粒子
 void ResultScreen::animTick() {
 	m_animFrame++;
 

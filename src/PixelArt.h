@@ -21,12 +21,10 @@ QPixmap makePixelSkull(const QColor& color, int scale = 4);
 // 根据实体类型返回对应的像素障碍物图
 QPixmap makeEntityPixmap(const QString& type);
 
-// ============================================================
 // 像素等腰三角形（48×48 网格, scale 倍放大）
 // baseWidth: 底边宽度(格)  height: 高度(格)
 // pointingUp: true=尖朝上(地面障碍物) false=尖朝下(天花板障碍物)
 // skew: 顶点水平偏移(-0.5~0.5, 默认0=等腰, 正值顶点右偏)
-// ============================================================
 QPixmap makePixelTriangle(int baseWidth, int height, const QColor& color, bool pointingUp, int scale = 3, double skew = 0.0);
 
 	// 科技风霓虹三角（霓虹边框 + 扫描线 + 能量核心）
@@ -36,10 +34,8 @@ QPixmap makePixelTriangle(int baseWidth, int height, const QColor& color, bool p
 	QColor sciFiNeonColor(const QString& type);
 	QColor sciFiCoreColor(const QString& type);
 
-// ============================================================
 // 像素击打宝石（16×16 网格, scale 倍放大）
 // 菱形 + 白色高光 + 深色边框
-// ============================================================
 QPixmap makeHitGem(const QColor& color, int scale = 3);
 
 	// 宝石形状类型
@@ -61,7 +57,7 @@ QPixmap makePixelTrash(int scale = 2);
 // 应用程序图标（基于 Player 像素形象，32×32）
 QPixmap makePlayerIcon();
 
-// #3 像素图缓存：避免重复渲染同色同形宝石
+// 像素图缓存：避免重复渲染同色同形宝石
 QPixmap getCachedGemPixmap(const QColor& color, GemShape shape, int scale);
 void clearGemCache();
 

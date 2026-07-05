@@ -6,6 +6,8 @@
 #include <QTimer>
 #include <QVector>
 #include <QString>
+#include <cmath>
+#include "PixelArt.h"   // GemShape, getCachedGemPixmap
 
 class Player;
 class AudioPlayer;
@@ -20,6 +22,18 @@ struct MacroEntry {
 	double intensity;
 };
 
+/* 宝石链条：连续节拍实体编组，形成可辨识的击打流 */
+enum class ChainDirection { Flat, SlopeUp, SlopeDown, SineWave };
+
+struct GemChain {
+	int startIndex, endIndex;    // m_spawnQueue 索引范围（含两端）
+	qreal baseY;                 // 链基 Y 坐标
+	qreal yRange;                // Y 变化幅度（上/下坡 = 40px，正弦 = 20px）
+	ChainDirection direction;
+	QColor gemColor;
+	GemShape gemShape;
+};
+
 class GameScene : public QGraphicsScene {
 	Q_OBJECT
 public:
@@ -31,7 +45,7 @@ public:
 	void triggerHit();   // K 键击打判定
 	void tick();
 	Player* get_player();
-	void setVolume(float volume);  // #8 音量控制
+	void setVolume(float volume);  // 音量控制
 	bool loadChart(const QString& jsonPath, const QString& audioPath);
 
 	/* 结算数据 */
@@ -101,6 +115,14 @@ private:
 	void checkCollisions();
 	/* 辅助：填补高强度段空白（loadChart 后处理） */
 	void fillIntensityGaps();
+	/* 辅助：构建节拍链条（loadChart 后处理） */
+	void buildGemChains();
+	/* 辅助：查询 spawnIndex 是否属于某个链条 */
+	bool isInGemChain(int spawnIndex) const;
+	/* 辅助：获取 spawnIndex 所属链条 */
+	const GemChain* findChainForIndex(int spawnIndex) const;
+	/* 辅助：计算链内宝石 Y 坐标 */
+	qreal calcChainGemY(const GemChain& chain, int spawnIndex) const;
 	/* 辅助：绘制 HP 心形 */
 	void drawHP(QPainter* painter);
 	/* 辅助：生成像素爱心图标 */
@@ -108,7 +130,7 @@ private:
 	/* 辅助：检测游戏结束条件 */
 	void checkGameOver();
 
-	/* === 计分与统计 === */
+	// 计分与统计
 	int m_score = 0;
 	int m_combo = 0;
 	int m_maxCombo = 0;
@@ -117,44 +139,68 @@ private:
 	int m_gemsMissed = 0;        // 漏掉的宝石计数（飞过屏幕未被击中）
 	static constexpr int MISSES_TO_DAMAGE = 3;
 
-	/* === HP 与胜负 === */
+	// HP 与胜负
 	bool m_gameOver = false;
 
-	/* === 死亡动画 === */
+	// 死亡动画
 	int m_deathAnimMs = 0;
 	bool m_deathAnimActive = false;
 	static constexpr int DEATH_ANIM_DURATION_MS = 1200;
 
-	/* === 歌曲信息 === */
+	// 歌曲信息
 	QString m_songTitle;
 	QString m_difficultyName;
 	qint64 m_songDurationMs = 0;
 
-	/* === 通道宽度控制 === */
+	// 通道宽度控制
 	int m_recentOpposingHeight = 0;
 	bool m_recentOpposingIsGround = true;
 	qint64 m_recentOpposingTimeMs = -9999;
 	static constexpr int MIN_CHANNEL_WIDTH = 100;   // 最小安全通道(px)
 	static constexpr int MAX_TRI_HEIGHT_PX = 350;   // 单三角最大高度
 
-	/* === 密度控制 === */
+	// 密度控制
 	double m_densityMultiplier = 1.0;
-	static constexpr int MIN_SPAWN_INTERVAL_MS = 80;
+	static constexpr int MIN_SPAWN_INTERVAL_MS = 30;
+	qint64 m_lastEntitySpawnMs = -1000;  // 上一次成功 spawn 实体的 timeMs
 
-	/* === 屏幕震动 === */
+	// 屏幕震动
 	int m_shakeMs = 0;
 	static constexpr int SHAKE_DURATION_MS = 200;
 
-	/* === 防重叠追踪（替代 static 局部变量） === */
+	// 击中回弹
+	int m_hitBounceMs = 0;
+	static constexpr int HIT_BOUNCE_DURATION_MS = 80;
+	static constexpr double HIT_BOUNCE_SCALE = 1.03;  // 瞬间放大 3%
+
+	// 空击波纹
+	struct AirRipple {
+		qreal x, y;
+		int elapsedMs;
+		static constexpr int DURATION_MS = 300;
+	};
+	QVector<AirRipple> m_airRipples;
+
+	// 节拍链条
+	QVector<GemChain> m_gemChains;
+	bool m_chainsBuilt = false;
+	static constexpr qint64 CHAIN_MAX_GAP_MS = 400;
+	static constexpr int CHAIN_MIN_LENGTH = 2;
+
+	/* 连续 gem 样式共享 */
+	QColor m_lastGemColor;
+	GemShape m_lastGemShape = GemShape::Diamond;
+	qint64 m_lastGemTimeMs = -9999;
+	static constexpr qint64 GEM_STYLE_SHARE_MS = 400;
+
+	// 防重叠追踪（替代 static 局部变量）
 	qint64 m_lastSpawnMs = -1000;
 	bool m_lastWasGround = true;
 
 	static constexpr qint64 SPAWN_LOOKAHEAD_MS = 3000;
 	static constexpr int TICK_INTERVAL_MS = 16;
 
-	/* ============================================================
-	 * #6 击中飘字反馈
-	 * ============================================================ */
+	// 击中飘字反馈
 	struct FloatingText {
 		QGraphicsSimpleTextItem* item = nullptr;
 		int lifeMs = 0;
@@ -164,9 +210,7 @@ private:
 	void spawnFloatingText(qreal x, qreal y, const QString& text, const QColor& color);
 	void updateFloatingTexts();
 
-	/* ============================================================
-	 * #4 macro_stream 节拍同步特效
-	 * ============================================================ */
+	// macro_stream 节拍同步特效
 	int m_macroIndex = 0;
 	void processMacroEvents();
 	qint64 m_macroEnergyDropMs = 0;     // energy_drop 闪白剩余时间
@@ -176,32 +220,24 @@ private:
 	static constexpr int MACRO_BUILDUP_MS = 1200;
 	static constexpr int MACRO_SILENCE_MS = 800;
 
-	/* ============================================================
-	 * #5 连击里程碑：屏幕边框光晕 + HP 回复
-	 * ============================================================ */
+	// 连击里程碑：屏幕边框光晕 + HP 回复
 	int m_comboGlowMs = 0;
 	static constexpr int COMBO_GLOW_DURATION_MS = 600;
 	int m_lastMilestoneCombo = 0;  // 已达成的最高里程碑（防重复触发）
 
-	/* ============================================================
-	 * #12 近身闪避粒子
-	 * ============================================================ */
+	// 近身闪避粒子
 	int m_nearMissCooldownMs = 0;
 	static constexpr int NEAR_MISS_COOLDOWN_MS = 250;
 	void checkNearMisses();
 
-	/* ============================================================
-	 * #1 粒子对象池（减少运行时 new/delete）
-	 * ============================================================ */
+	// 粒子对象池（减少运行时 new/delete）
 	QVector<GameParticle*> m_particlePool;
 	static constexpr int MAX_POOL_SIZE = 350;
 	GameParticle* acquireParticle(qreal x, qreal y, qreal vx, qreal vy,
 		const QColor& color, int lifeMs, int size);
 	void releaseParticle(GameParticle* p);
 
-	/* ============================================================
-	 * #2 实体提前剔除：跳过屏幕外实体的 advance
-	 * ============================================================ */
+	// 实体提前剔除：跳过屏幕外实体的 advance
 	static constexpr qreal CULL_MARGIN_X = 350.0;
 };
 

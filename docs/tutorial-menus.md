@@ -43,13 +43,14 @@
 
 Qt 里有三种常见做法：
 
-| 方案 | 原理 | 适合场景 |
-|------|------|----------|
-| **QStackedWidget** | 一堆页面叠在一起，只显示一个 | 全屏切换的主菜单 |
-| **QMenuBar** | 窗口顶部的下拉菜单栏 | 编辑器/工具类软件 |
+| 方案                   | 原理                 | 适合场景      |
+| -------------------- | ------------------ | --------- |
+| **QStackedWidget**   | 一堆页面叠在一起，只显示一个     | 全屏切换的主菜单  |
+| **QMenuBar**         | 窗口顶部的下拉菜单栏         | 编辑器/工具类软件 |
 | **手写 show()/hide()** | 每个页面独立 widget，手动显隐 | 灵活但需要自己管理 |
 
 **RhythmDash 推荐 QStackedWidget**。原因：
+
 - 页面之间完全独立，不会互相干扰
 - 切换只需一行 `setCurrentIndex()`
 - Qt 自动管理哪个页面获得键盘焦点
@@ -235,11 +236,11 @@ button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
 常用组合：
 
-| 场景 | 水平 | 垂直 |
-|------|------|------|
-| 按钮（固定大小） | Fixed | Fixed |
-| 输入框（水平撑满） | Expanding | Fixed |
-| 画布（全部撑满） | Expanding | Expanding |
+| 场景        | 水平        | 垂直        |
+| --------- | --------- | --------- |
+| 按钮（固定大小）  | Fixed     | Fixed     |
+| 输入框（水平撑满） | Expanding | Fixed     |
+| 画布（全部撑满）  | Expanding | Expanding |
 
 ---
 
@@ -248,6 +249,7 @@ button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 ### 5.1 完整实现
 
 > 📁 `MainWindow.h` — 在 `private` 区域声明：
+> 
 > ```cpp
 > QWidget* createMainMenu();
 > ```
@@ -412,6 +414,7 @@ QWidget* MainWindow::createMainMenu()
 ### 6.2 代码
 
 > 📁 `MainWindow.h` — 在 `private` 区域声明：
+> 
 > ```cpp
 > QWidget* createDifficultyMenu();
 > ```
@@ -689,10 +692,11 @@ void PauseOverlay::keyPressEvent(QKeyEvent *event)
 ### 7.3 在 MainWindow 中集成暂停
 
 > 📁 `MainWindow.h` — 在 `private` 区域新增成员：
+> 
 > ```cpp
 > PauseOverlay *m_pauseOverlay;
 > ```
->
+> 
 > 📁 `MainWindow.cpp` — `setupUI()` 中**创建完 m_stack 之后**加入：
 
 ```cpp
@@ -762,28 +766,28 @@ button->setStyleSheet(
 
 ### 8.2 常用伪状态
 
-| 伪状态 | 触发条件 |
-|--------|----------|
-| `:hover` | 鼠标悬停 |
-| `:pressed` | 鼠标按下 |
-| `:checked` | 被选中（勾选框、单选按钮） |
+| 伪状态         | 触发条件                      |
+| ----------- | ------------------------- |
+| `:hover`    | 鼠标悬停                      |
+| `:pressed`  | 鼠标按下                      |
+| `:checked`  | 被选中（勾选框、单选按钮）             |
 | `:disabled` | 被禁用 (`setEnabled(false)`) |
-| `:focus` | 获得键盘焦点 |
+| `:focus`    | 获得键盘焦点                    |
 
 ### 8.3 常用属性速查
 
-| 属性 | 作用 | 示例 |
-|------|------|------|
-| `background-color` | 背景色 | `#FF6B35` 或 `rgb(255,107,53)` |
-| `color` | 文字颜色 | `white` 或 `#FFFFFF` |
-| `font-size` | 字号 | `22px` |
-| `font-weight` | 加粗 | `bold` |
-| `border` | 边框 | `2px solid #333` |
-| `border-radius` | 圆角 | `10px` |
-| `padding` | 内边距 | `12px 30px`（上下 左右）|
-| `margin` | 外边距 | `10px` |
-| `min-width` / `max-width` | 最小/最大宽度 | `200px` |
-| `min-height` / `max-height` | 最小/最大高度 | `50px` |
+| 属性                          | 作用      | 示例                            |
+| --------------------------- | ------- | ----------------------------- |
+| `background-color`          | 背景色     | `#FF6B35` 或 `rgb(255,107,53)` |
+| `color`                     | 文字颜色    | `white` 或 `#FFFFFF`           |
+| `font-size`                 | 字号      | `22px`                        |
+| `font-weight`               | 加粗      | `bold`                        |
+| `border`                    | 边框      | `2px solid #333`              |
+| `border-radius`             | 圆角      | `10px`                        |
+| `padding`                   | 内边距     | `12px 30px`（上下 左右）            |
+| `margin`                    | 外边距     | `10px`                        |
+| `min-width` / `max-width`   | 最小/最大宽度 | `200px`                       |
+| `min-height` / `max-height` | 最小/最大高度 | `50px`                        |
 
 ### 8.4 全局样式——一次设置，全部生效
 
@@ -832,15 +836,18 @@ app.setStyleSheet(style);
 `QStackedWidget` 本身没有动画。我们给页面切换加一个简单的透明度过渡：
 
 > 📁 `MainWindow.h` — 在 `private` 区域声明：
+> 
 > ```cpp
 > void switchPage(int targetIndex);
 > ```
+> 
 > 顶部新增 include：
+> 
 > ```cpp
 > #include <QPropertyAnimation>
 > #include <QGraphicsOpacityEffect>
 > ```
->
+> 
 > 📁 `MainWindow.cpp` — 实现：
 
 ```cpp
@@ -932,10 +939,11 @@ QObject::connect(card, &QPushButton::clicked, [this, diff]() {
 `GameScene` 增加一个加载函数：
 
 > 📁 `src/GameScene.h` — 在 `public` 区域新增声明：
+> 
 > ```cpp
 > void loadLevel(const QString &jsonPath);
 > ```
->
+> 
 > 📁 `src/GameScene.cpp` — 新增实现：
 
 ```cpp
@@ -949,10 +957,11 @@ void GameScene::loadLevel(const QString &jsonPath)
 ### 10.3 回到主菜单
 
 > 📁 `MainWindow.h` — `private` 区域声明：
+> 
 > ```cpp
 > void returnToMenu();
 > ```
->
+> 
 > 📁 `MainWindow.cpp` — 实现：
 
 ```cpp

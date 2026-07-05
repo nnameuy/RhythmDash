@@ -4,6 +4,9 @@
 #include <QLinearGradient>
 #include <QGraphicsScene>
 #include <cstdlib>
+#include <cmath>
+#include <vector>
+#include <utility>
 
 ScrollingBackground::ScrollingBackground(QGraphicsScene* scene, int sceneWidth, int sceneHeight, QObject* parent)
 	: QObject(parent), m_sceneWidth(sceneWidth), m_sceneHeight(sceneHeight)
@@ -16,13 +19,13 @@ ScrollingBackground::ScrollingBackground(QGraphicsScene* scene, int sceneWidth, 
 	buildNearLayer(scene, sceneWidth, sceneHeight);     // z=-1, 1.00x
 
 	// 静态月亮（在远山与丘陵之间）
-	QPixmap moon = makePixelMoon(40, 2);
+	QPixmap moon = makePixelMoon(52, 2);
 	m_moonItem = new QGraphicsPixmapItem(moon);
-	m_moonItem->setPos(sceneWidth - 200, 20);
+	m_moonItem->setPos(sceneWidth - 230, 14);
 	m_moonItem->setZValue(-2.7);  // 远山(-3) < 月亮 < 丘陵(-2.5)
 	scene->addItem(m_moonItem);
 
-	/* #10 城市灯光闪烁定时器（每 2~3.5 秒更新） */
+	// 城市灯光闪烁定时器（每 2~3.5 秒更新）
 	m_cityLightsTimer = new QTimer(this);
 	m_cityLightsTimer->setTimerType(Qt::PreciseTimer);
 	connect(m_cityLightsTimer, &QTimer::timeout, this, &ScrollingBackground::rebuildBuildingTiles);
@@ -39,10 +42,67 @@ void ScrollingBackground::buildSkyLayer(QGraphicsScene* scene, int w, int h) {
 	// 深空渐变色（顶深底浅）
 	QLinearGradient grad(0, 0, 0, h);
 	grad.setColorAt(0.0, QColor("#080820"));
+	grad.setColorAt(0.4, QColor("#0c0c30"));
 	grad.setColorAt(0.6, QColor("#101035"));
 	grad.setColorAt(1.0, QColor("#151540"));
 	QPainter p(&tile);
 	p.fillRect(0, 0, w, h, grad);
+
+	// ===== 银河 =====
+	// 淡色光晕（沿对角线分布的数个半透明椭圆，模拟银河辉光）
+	{
+		QColor glowC(120, 100, 200, 5);
+		p.setPen(Qt::NoPen);
+		p.setBrush(glowC);
+		p.drawEllipse(QPoint(180, 60),  160, 55);
+		p.drawEllipse(QPoint(380, 190), 190, 65);
+		p.drawEllipse(QPoint(580, 320), 150, 55);
+		p.drawEllipse(QPoint(800, 460), 130, 42);
+		p.setBrush(QColor(140, 120, 220, 4));
+		p.drawEllipse(QPoint(280, 120), 200, 70);
+		p.drawEllipse(QPoint(680, 390), 170, 60);
+	}
+
+	// 银河密集小星（沿对角线带状分布，300 颗，蓝/紫/白色，小尺寸）
+	{
+		for (int i = 0; i < 300; i++) {
+			float t = (float)rand() / (float)RAND_MAX;  // 沿对角线进度
+			int cx = 40 + (int)(t * w);                   // 中心线 x
+			int cy = -30 + (int)(t * (h + 60));            // 中心线 y
+			int sx = cx + (rand() % 160) - 80;             // 随机偏移（带状宽度）
+			int sy = cy + (rand() % 70) - 35;
+			if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+
+			// 蓝/紫/白色调，远离中心线则偏淡
+			int dist = abs(cx - sx) + abs(cy - sy);
+			int alpha = 40 + rand() % 100 - dist / 3;
+			if (alpha < 15) alpha = 15;
+			int blue  = 190 + rand() % 66;
+			int red   = blue - 50 - rand() % 40;
+			int green = blue - 30 - rand() % 30;
+			QColor sc(red, green, blue, alpha);
+
+			int size = (rand() % 10 == 0) ? 2 : 1;
+			p.fillRect(sx, sy, size, size, sc);
+		}
+	}
+
+	// 银河亮星（十字星芒，15 颗，沿银河带分布）
+	{
+		for (int i = 0; i < 15; i++) {
+			float t = 0.08f + (float)rand() / (float)RAND_MAX * 0.84f;
+			int cx = 40 + (int)(t * w);
+			int cy = -30 + (int)(t * (h + 60));
+			int sx = cx + (rand() % 60) - 30;
+			int sy = cy + (rand() % 20) - 10;
+			if (sx < 2 || sx >= w - 2 || sy < 2 || sy >= h - 2) continue;
+
+			QColor crossC(200, 210, 255, 140 + rand() % 80);
+			int sz = 2 + rand() % 3;
+			p.fillRect(sx, sy - sz, 1, sz * 2 + 1, crossC);  // 竖线
+			p.fillRect(sx - sz, sy, sz * 2 + 1, 1, crossC);  // 横线
+		}
+	}
 
 	// 散布像素星星（200颗，全屏分布，丰富多样）
 	for (int i = 0; i < 200; i++) {
@@ -105,9 +165,13 @@ void ScrollingBackground::buildCloudLayer(QGraphicsScene* scene, int w, int h) {
 	QPixmap cloud2 = makePixelCloud(24, 12, 4);  //  96x48 px（中云）
 	QPixmap cloud3 = makePixelCloud(20, 10, 4);  //  80x40 px（小云）
 
+	QPixmap cloud4 = makePixelCloud(16, 8, 3);  //  48x24 px（小云）
+	QPixmap cloud5 = makePixelCloud(18, 10, 3);  //  54x30 px（小云）
 	p.drawPixmap(200, 30, cloud1);  // 128x64 px — 左侧大云
 	p.drawPixmap(480, 50, cloud2);  //  96x48 px — 中间中云
 	p.drawPixmap(740, 35, cloud3);  //  80x40 px — 右侧小云
+	p.drawPixmap(60, 55, cloud4);   //  48x24 px — 左侧小云
+	p.drawPixmap(580, 22, cloud5);  //  54x30 px — 中间高小云
 
 	p.end();
 
@@ -138,46 +202,67 @@ void ScrollingBackground::buildMountainLayer(QGraphicsScene* scene, int w, int h
 	QPainter p(&tile);
 	p.setPen(Qt::NoPen);
 
-	// 三层圆润丘陵（半椭圆），远暗近亮，重叠形成连绵山脉
-	// 使用弧形轮廓而非三角形，避免与游戏内三角障碍物美术冲突
-	QColor farMnt("#101030");   // 远山：暗蓝黑
-	QColor midMnt("#181840");   // 中山：深蓝紫
-	QColor nearMnt("#202050");  // 近山：稍亮蓝紫
+	// 像素柱状山：用竖条矩形替代光滑椭圆，与像素美术风格统一
 
-	// --- 最远层：低矮连绵丘陵 ---
-	p.setBrush(farMnt);
-	for (int x = -10; x < w + 30; ) {
-		int hillW = 50 + rand() % 40;   // 椭圆宽度
-		int hillH = 30 + rand() % 50;   // 椭圆高度（峰值）
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, h), hillW / 2, hillH);  // 圆心在底部，只露上半
-		x += hillW - 12;
-	}
-
-	// --- 中层：中等丘陵 ---
-	p.setBrush(midMnt);
-	for (int x = -5; x < w + 30; ) {
-		int hillW = 60 + rand() % 50;
-		int hillH = 55 + rand() % 80;
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, h), hillW / 2, hillH);
-		// 最高丘加雪冠
-		if (hillH > 110) {
-			int capW = 8 + rand() % 6;
-			int capH = 3 + rand() % 3;
-			p.fillRect(cx - capW/2, h - hillH, capW, capH, QColor("#E0E0F0"));
+	// 辅助 lambda：生成随机山峰位置和高度
+	auto genPeaks = [&](int w, int minSpacing, int maxSpacing, int minH, int maxH) {
+		std::vector<std::pair<int,int>> peaks;
+		for (int x = -minSpacing; x < w + maxSpacing * 2; ) {
+			int pkH = minH + rand() % (maxH - minH);
+			peaks.push_back({x, pkH});
+			x += minSpacing + rand() % (maxSpacing - minSpacing + 1);
 		}
-		x += hillW - 14;
+		return peaks;
+	};
+
+	// 辅助 lambda：在相邻两峰之间用竖条矩形填充
+	auto fillBetweenPeaks = [&](int x1, int h1, int x2, int h2, int colW, const QColor& color,
+	                             bool snowCap, int snowMinH) {
+		for (int x = x1; x < x2; x += colW) {
+			float t = (float)(x - x1) / (float)(x2 - x1 + 1);
+			float st = (1.0f - std::cos(t * 3.14159265f)) / 2.0f;  // 余弦平滑插值
+			int hCur = h1 + (int)((h2 - h1) * st) + (rand() % 5 - 2);  // ±2px 随机抖动
+			if (hCur < 6) hCur = 6;
+			p.fillRect(x, h - hCur, colW, hCur, color);
+			// 高于雪线的峰顶偶尔加雪冠
+			if (snowCap && hCur > snowMinH && rand() % 4 == 0) {
+				int capH = 2 + rand() % 3;
+				p.fillRect(x, h - hCur, colW, capH, QColor("#D0D8F0"));
+			}
+		}
+	};
+
+	// --- 远山：暗蓝黑，宽柱 (8px)，低矮 ---
+	{
+		QColor farMnt("#101030");
+		auto peaks = genPeaks(w, 80, 120, 40, 80);
+		for (size_t i = 0; i + 1 < peaks.size(); i++) {
+			fillBetweenPeaks(peaks[i].first, peaks[i].second,
+			                 peaks[i+1].first, peaks[i+1].second,
+			                 8, farMnt, false, 0);
+		}
 	}
 
-	// --- 近层：较大丘陵 ---
-	p.setBrush(nearMnt);
-	for (int x = -5; x < w + 30; ) {
-		int hillW = 70 + rand() % 45;
-		int hillH = 45 + rand() % 60;
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, h), hillW / 2, hillH);
-		x += hillW - 16;
+	// --- 中山：深蓝紫，中柱 (6px)，较高 ---
+	{
+		QColor midMnt("#181840");
+		auto peaks = genPeaks(w, 60, 90, 70, 130);
+		for (size_t i = 0; i + 1 < peaks.size(); i++) {
+			fillBetweenPeaks(peaks[i].first, peaks[i].second,
+			                 peaks[i+1].first, peaks[i+1].second,
+			                 6, midMnt, true, 110);
+		}
+	}
+
+	// --- 近山：稍亮蓝紫，窄柱 (4px)，中等 ---
+	{
+		QColor nearMnt("#202050");
+		auto peaks = genPeaks(w, 50, 80, 55, 110);
+		for (size_t i = 0; i + 1 < peaks.size(); i++) {
+			fillBetweenPeaks(peaks[i].first, peaks[i].second,
+			                 peaks[i+1].first, peaks[i+1].second,
+			                 4, nearMnt, false, 0);
+		}
 	}
 
 	p.end();
@@ -208,24 +293,36 @@ void ScrollingBackground::buildHillLayer(QGraphicsScene* scene, int w, int h) {
 	QPainter p(&tile);
 	p.setPen(Qt::NoPen);
 
-	QColor hillColor("#181838");  // 丘陵色：介于远山和建筑之间
+	// 像素柱状丘陵（单层，介于远山和建筑之间）
+	{
+		QColor hillColor("#181838");
+		p.setBrush(hillColor);
 
-	// 连绵起伏的圆润丘陵（半椭圆，避免三角与游戏障碍物冲突）
-	p.setBrush(hillColor);
-	for (int x = -10; x < w + 30; ) {
-		int hillW = 60 + rand() % 50;
-		int hillH = 25 + rand() % 35;
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, h), hillW / 2, hillH);
-		// 散布小树 / 灌木
-		if (rand() % 3 == 0) {
-			int tx = x + rand() % (hillW - 8);
-			int th = 5 + rand() % 8;
-			QColor treeC("#141430");
-			p.fillRect(tx, h - hillH - th, 2, th, treeC);
-			p.fillRect(tx - 2, h - hillH - 4, 6, 4, treeC);
+		// 生成随机山峰
+		std::vector<std::pair<int,int>> peaks;
+		for (int x = -40; x < w + 80; ) {
+			int pkH = 35 + rand() % 50;
+			peaks.push_back({x, pkH});
+			x += 50 + rand() % 60;
 		}
-		x += hillW - 16;
+
+		// 山峰之间用竖条矩形填充（列宽 5px）
+		for (size_t i = 0; i + 1 < peaks.size(); i++) {
+			int x1 = peaks[i].first, h1 = peaks[i].second;
+			int x2 = peaks[i+1].first, h2 = peaks[i+1].second;
+			for (int x = x1; x < x2; x += 5) {
+				float t = (float)(x - x1) / (float)(x2 - x1 + 1);
+				float st = (1.0f - std::cos(t * 3.14159265f)) / 2.0f;
+				int hCur = h1 + (int)((h2 - h1) * st) + (rand() % 5 - 2);
+				if (hCur < 5) hCur = 5;
+				p.fillRect(x, h - hCur, 5, hCur, hillColor);
+				// 散布小灌木（峰谷处随机点缀）
+				if (rand() % 8 == 0) {
+					int bushH = 3 + rand() % 5;
+					p.fillRect(x + 1, h - hCur - bushH, 3, bushH, QColor("#141430"));
+				}
+			}
+		}
 	}
 
 	p.end();
@@ -266,17 +363,17 @@ void ScrollingBackground::buildBuildingLayer(QGraphicsScene* scene, int w, int h
 		// 多样化建筑高度：偶尔高楼，穿插矮楼
 		int roll = rand() % 10;
 		if (roll == 0) {
-			bw = 18 + rand() % 10;
-			bh = 100 + rand() % 80;  // 摩天楼 100~180
+			bw = 22 + rand() % 14;
+			bh = 140 + rand() % 100;  // 摩天楼 140~240
 		} else if (roll < 3) {
-			bw = 24 + rand() % 14;
-			bh = 60 + rand() % 50;   // 中高楼 60~110
+			bw = 28 + rand() % 17;
+			bh = 85 + rand() % 65;   // 中高楼 85~150
 		} else if (roll < 6) {
-			bw = 16 + rand() % 12;
-			bh = 30 + rand() % 45;   // 普通楼 30~75
+			bw = 20 + rand() % 14;
+			bh = 45 + rand() % 55;   // 普通楼 45~100
 		} else {
-			bw = 20 + rand() % 10;
-			bh = 18 + rand() % 20;   // 矮楼 18~38
+			bw = 24 + rand() % 12;
+			bh = 25 + rand() % 30;   // 矮楼 25~55
 		}
 
 		// 主体
@@ -306,8 +403,14 @@ void ScrollingBackground::buildBuildingLayer(QGraphicsScene* scene, int w, int h
 			p.drawPolygon(roof);
 		}
 
-		x += bw + 2;  // 建筑间距 2px
+		x += bw + 1;  // 建筑间距 1px
 	}
+
+	// 城市光污染辉光（淡橙色渐变，模拟城市灯光照亮天空）
+	QLinearGradient glow(0, h - 240, 0, h);
+	glow.setColorAt(0.0, QColor(255, 140, 60, 0));
+	glow.setColorAt(1.0, QColor(255, 140, 60, 15));
+	p.fillRect(0, h - 240, w, 240, glow);
 
 	p.end();
 
@@ -325,7 +428,7 @@ void ScrollingBackground::buildBuildingLayer(QGraphicsScene* scene, int w, int h
 
 	m_layers.append(layer);
 
-	/* #10 保存建筑层 tile 引用，用于灯光闪烁 */
+	// 保存建筑层 tile 引用，用于灯光闪烁
 	m_buildingTileA = layer.tileA;
 	m_buildingTileB = layer.tileB;
 }
@@ -370,9 +473,7 @@ void ScrollingBackground::buildNearLayer(QGraphicsScene* scene, int w, int h) {
 	m_layers.append(layer);
 }
 
-/* ============================================================
- * 每帧推进所有图层（视差滚动）
- * ============================================================ */
+// 每帧推进所有图层（视差滚动）
 void ScrollingBackground::advance() {
 	for (auto& layer : m_layers) {
 		qreal step = layer.speedPxPerSec / 60.0;
@@ -388,9 +489,7 @@ void ScrollingBackground::advance() {
 	}
 }
 
-/* ============================================================
- * #10 重建建筑层 tile —— 随机切换窗口灯光
- * ============================================================ */
+// 重建建筑层 tile —— 随机切换窗口灯光
 void ScrollingBackground::rebuildBuildingTiles() {
 	int w = m_sceneWidth;
 	int h = m_sceneHeight;
@@ -412,10 +511,10 @@ void ScrollingBackground::rebuildBuildingTiles() {
 			srand(structSeed + x);
 			int bw, bh;
 			int roll = rand() % 10;
-			if (roll == 0)         { bw = 18 + rand() % 10; bh = 100 + rand() % 80; }
-			else if (roll < 3)     { bw = 24 + rand() % 14; bh = 60 + rand() % 50; }
-			else if (roll < 6)     { bw = 16 + rand() % 12; bh = 30 + rand() % 45; }
-			else                   { bw = 20 + rand() % 10; bh = 18 + rand() % 20; }
+			if (roll == 0)         { bw = 22 + rand() % 14; bh = 140 + rand() % 100; }
+			else if (roll < 3)     { bw = 28 + rand() % 17; bh = 85 + rand() % 65; }
+			else if (roll < 6)     { bw = 20 + rand() % 14; bh = 45 + rand() % 55; }
+			else                   { bw = 24 + rand() % 12; bh = 25 + rand() % 30; }
 
 			p.fillRect(x, h - bh, bw, bh, buildingColor);
 

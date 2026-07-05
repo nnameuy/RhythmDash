@@ -1,0 +1,8 @@
+librosa>=0.10.0
+numpy>=1.24.0
+demucs>=4.0.0
+soundfile>=0.12.0
+torch>=2.0.0
+torchcodec>=0.14.0
+Cython>=3.0
+# madmom>=0.16.0  # Python 3.10+ 不兼容，已用 librosa 回退取代

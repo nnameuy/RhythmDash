@@ -40,7 +40,7 @@ private:
 	int m_sceneWidth, m_sceneHeight;
 	QGraphicsPixmapItem* m_moonItem = nullptr;  // 静态月亮（不随tile滚动）
 
-	/* #10 城市灯光闪烁 */
+	// 城市灯光闪烁
 	QTimer* m_cityLightsTimer = nullptr;
 	QGraphicsPixmapItem* m_buildingTileA = nullptr;
 	QGraphicsPixmapItem* m_buildingTileB = nullptr;

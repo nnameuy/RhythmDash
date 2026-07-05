@@ -22,18 +22,18 @@ GameEntity::GameEntity(const QString& type, const QPixmap& pixmap,
 void GameEntity::advance(int phase) {
 	if (phase == 0) return;
 
-	/* === 水平移动 === */
+	// 水平移动
 	qreal step = m_speed / 60;
 	qreal newX = pos().x() - step;
 	qreal newY = pos().y();
 
-	/* #2 实体提前剔除：屏幕右侧远处跳过动画计算 */
+	// 实体提前剔除：屏幕右侧远处跳过动画计算
 	if (newX > 960.0 + 300.0) {
 		setPos(newX, newY);
 		return;
 	}
 
-	/* === 生长动画 === */
+	// 生长动画
 	if (!m_hasGrown && m_growthDurationMs > 0) {
 		m_growthElapsedMs += TICK_MS;
 		double t = std::min(1.0, (double)m_growthElapsedMs / m_growthDurationMs);
@@ -45,7 +45,7 @@ void GameEntity::advance(int phase) {
 		}
 	}
 
-	/* === 击打型脉冲呼吸动画 === */
+	// 击打型脉冲呼吸动画
 	if (m_category == Hit) {
 		m_pulseTick += TICK_MS;
 		m_pulsePhase = (double)(m_pulseTick % PULSE_PERIOD_MS) / PULSE_PERIOD_MS;
@@ -55,7 +55,7 @@ void GameEntity::advance(int phase) {
 		setScale(pulseScale);
 	}
 
-	/* === 科技风拖尾计时 === */
+	// 科技风拖尾计时
 	if (m_sciFi && m_category == Dodge && m_hasGrown) {
 		m_trailTimerMs += TICK_MS;
 	}

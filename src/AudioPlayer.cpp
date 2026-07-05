@@ -1,6 +1,6 @@
 ﻿#include "AudioPlayer.h"
 
-AudioPlayer::AudioPlayer(QObject* parent) 
+AudioPlayer::AudioPlayer(QObject* parent)
 
 	:QObject(parent)
 
@@ -51,4 +51,3 @@ void AudioPlayer::setVolume(float volume) {
 float AudioPlayer::volume() const {
 	return m_audioOutput->volume();
 }
-

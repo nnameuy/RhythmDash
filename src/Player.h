@@ -17,7 +17,7 @@ public:
 	bool isInvincible() const { return m_invincibleMs > 0; }
 	void takeDamage();           // 扣 1 心 + 启动无敌帧
 	void resetHP();              // 重置满血
-	void recoverHP(int amount = 1);  // #5 回复 HP（最多到 maxHp）
+	void recoverHP(int amount = 1);  // 回复 HP（最多到 maxHp）
 	void applyKnockback(int direction);  // 碰撞弹开：direction = -1(向上弹) 或 +1(向下弹)
 
 	/* 移动状态查询（供 GameScene 生成拖尾粒子） */

@@ -1,6 +1,8 @@
 #include "MenuParticles.h"
 #include "PixelArt.h"
 #include <QPainter>
+#include <QDir>
+#include <QCoreApplication>
 #include <QRandomGenerator>
 #include <QMouseEvent>
 #include <QShowEvent>
@@ -37,10 +39,7 @@ void MenuParticleOverlay::start() {
 	}
 	initStars();
 	initMoon();
-	initMountains();
-	initCityScape();
 	show();
-	raise();
 	m_timer->start();
 }
 
@@ -119,59 +118,8 @@ void MenuParticleOverlay::initMoon() {
 	m_moonY = 25;
 }
 
-void MenuParticleOverlay::initMountains() {
-	m_mountainScape = QPixmap(m_width, m_height);
-	m_mountainScape.fill(Qt::transparent);
-	QPainter p(&m_mountainScape);
-	p.setPen(Qt::NoPen);
-
-	// 远山（暗色，远处）— 圆润丘陵避免三角与游戏障碍物冲突
-	p.setBrush(QColor("#101030"));
-	for (int x = -10; x < m_width + 20; ) {
-		int hillW = 50 + (x * 7 % 35);
-		int hillH = 30 + (x * 13 % 45);
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, m_height), hillW / 2, hillH);
-		x += hillW - 10;
-	}
-
-	// 近丘陵（稍亮）
-	p.setBrush(QColor("#181838"));
-	for (int x = -5; x < m_width + 20; ) {
-		int hillW = 55 + (x * 11 % 40);
-		int hillH = 20 + (x * 9 % 30);
-		int cx = x + hillW / 2;
-		p.drawEllipse(QPoint(cx, m_height), hillW / 2, hillH);
-		x += hillW - 14;
-	}
-
-	p.end();
-}
-
-void MenuParticleOverlay::initCityScape() {
-	m_cityScape = QPixmap(m_width, m_height);
-	m_cityScape.fill(Qt::transparent);
-	QPainter p(&m_cityScape);
-
-	QColor buildingColor("#151528");
-	QRandomGenerator rng(42);  // 固定种子保证一致外观
-
-	p.setPen(Qt::NoPen);
-	p.setBrush(buildingColor);
-	int bh = m_height;
-	for (int x = -10; x < m_width + 10; x += 22) {
-		int bw = 16 + (rng.bounded(16));
-		int bH = 20 + (rng.bounded(50));
-		p.fillRect(x, bh - bH, bw, bH, buildingColor);
-		for (int wy = bh - bH + 6; wy < bh - 4; wy += 10) {
-			for (int wx = x + 3; wx < x + bw - 3; wx += 6) {
-				int seed = wx * 1000 + wy;
-				if ((seed % 5) == 0)
-					p.fillRect(wx, wy, 3, 5, QColor("#2a2a40"));
-			}
-		}
-	}
-	p.end();
+void MenuParticleOverlay::setBackgroundImage(const QString& path) {
+	m_backgroundRaw = QPixmap(path);
 }
 
 void MenuParticleOverlay::spawnAmbient() {
@@ -232,10 +180,10 @@ void MenuParticleOverlay::tick() {
 		spawnAmbient();
 	}
 
-	/* #11 星空缓慢漂移 */
+	// 星空缓慢漂移
 	m_starDriftX = (m_starDriftX + 1) % m_width;
 
-	/* #11 流星生成（约每 3~6 秒一个） */
+	// 流星生成（约每 3~6 秒一个）
 	m_shootingStarTimer++;
 	if (m_shootingStarTimer > 180 + rand() % 220 && m_shootingStars.size() < 3) {
 		m_shootingStarTimer = 0;
@@ -250,7 +198,7 @@ void MenuParticleOverlay::tick() {
 		m_shootingStars.append(ss);
 	}
 
-	/* #11 更新流星 */
+	// 更新流星
 	for (int i = m_shootingStars.size() - 1; i >= 0; i--) {
 		ShootingStar& ss = m_shootingStars[i];
 		ss.x += ss.vx;
@@ -282,10 +230,16 @@ void MenuParticleOverlay::paintEvent(QPaintEvent*) {
 	QPainter painter(this);
 	painter.setRenderHint(QPainter::Antialiasing, false);  // 像素风格，不需要抗锯齿
 
-	/* === 月亮 === */
+	// 背景图（最底层，动态缩放到当前 widget 尺寸）
+	if (!m_backgroundRaw.isNull()) {
+		QPixmap scaled = m_backgroundRaw.scaled(width(), height(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
+		painter.drawPixmap(0, 0, scaled);
+	}
+
+	// 月亮
 	painter.drawPixmap(m_moonX, m_moonY, m_moonPixmap);
 
-	/* === 闪烁星空（带漂移） === */
+	// 闪烁星空（带漂移）
 	for (const StarPixel& s : m_stars) {
 		// sin 波控制闪烁 alpha
 		double phase = (double)((m_frameCount + s.twinklePhase) % s.twinklePeriod) / s.twinklePeriod;
@@ -293,12 +247,12 @@ void MenuParticleOverlay::paintEvent(QPaintEvent*) {
 		int alpha = static_cast<int>(60 + 180 * alphaFactor);  // 60~240
 
 		QColor starColor(220, 220, 240, alpha);
-		// #11 星空漂移：用 m_starDriftX 偏移，超出屏幕则回绕
+		// 星空漂移：用 m_starDriftX 偏移，超出屏幕则回绕
 		int drawX = (s.x + m_starDriftX / 8) % m_width;
 		painter.fillRect(drawX, s.y, s.size, s.size, starColor);
 	}
 
-	/* #11 流星绘制 */
+	// 流星绘制
 	for (const ShootingStar& ss : m_shootingStars) {
 		float lifeRatio = (float)ss.life / 80.0f;
 		int alpha = (int)(lifeRatio * 200);
@@ -315,13 +269,7 @@ void MenuParticleOverlay::paintEvent(QPaintEvent*) {
 		}
 	}
 
-	/* === 远山剪影 === */
-	painter.drawPixmap(0, 0, m_mountainScape);
-
-	/* === 底部城市剪影 === */
-	painter.drawPixmap(0, 0, m_cityScape);
-
-	/* === 浮空粒子 === */
+	// 浮空粒子
 	for (const Particle& p : m_particles) {
 		/* 按剩余生命比例计算透明度 */
 		float ratio = static_cast<float>(p.life) / static_cast<float>(p.maxLife);

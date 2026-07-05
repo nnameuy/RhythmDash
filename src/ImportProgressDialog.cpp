@@ -5,13 +5,16 @@
 ImportProgressDialog::ImportProgressDialog(const QString& songName, QWidget* parent)
 	: QDialog(parent)
 {
-	setWindowTitle("导入歌曲");
+	setWindowTitle("Import Song");
 	setFixedSize(500, 400);
 	setModal(true);
 
 	/* 深色背景匹配游戏风格 */
 	setStyleSheet(
-		"QDialog { background-color: #1a1a2e; }"
+		"QDialog {"
+		" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+		" stop:0 #080820, stop:0.6 #101035, stop:1 #151540);"
+		"}"
 		"QLabel { color: white; font-family: \"Press Start 2P\"; }"
 		"QProgressBar {"
 		"  border: 2px solid #444466; background: #2a2a44;"
@@ -30,7 +33,7 @@ ImportProgressDialog::ImportProgressDialog(const QString& songName, QWidget* par
 	layout->setContentsMargins(20, 20, 20, 20);
 
 	/* 标题 */
-	m_titleLabel = new QLabel("正在分析: " + songName + ".mp3");
+	m_titleLabel = new QLabel("Analyzing: " + songName + ".mp3");
 	m_titleLabel->setStyleSheet("font-size: 11px; color: #FF6B35;");
 	m_titleLabel->setAlignment(Qt::AlignCenter);
 	layout->addWidget(m_titleLabel);
@@ -49,7 +52,7 @@ ImportProgressDialog::ImportProgressDialog(const QString& songName, QWidget* par
 	layout->addWidget(m_logArea, 1);  // 占据剩余空间
 
 	/* 取消按钮 */
-	m_cancelBtn = new QPushButton("取消");
+	m_cancelBtn = new QPushButton("Cancel");
 	m_cancelBtn->setFixedSize(120, 36);
 	m_cancelBtn->setCursor(Qt::PointingHandCursor);
 	m_cancelBtn->setStyleSheet(
@@ -63,7 +66,7 @@ ImportProgressDialog::ImportProgressDialog(const QString& songName, QWidget* par
 	);
 	connect(m_cancelBtn, &QPushButton::clicked, this, [this]() {
 		m_cancelBtn->setEnabled(false);
-		m_cancelBtn->setText("取消中...");
+		m_cancelBtn->setText("Canceling...");
 		emit cancelled();
 	});
 	layout->addWidget(m_cancelBtn, 0, Qt::AlignCenter);
@@ -80,9 +83,9 @@ void ImportProgressDialog::appendLog(const QString& line) {
 void ImportProgressDialog::showSuccess(const QString& baseName) {
 	m_progressBar->setRange(0, 100);  // 切换为确定模式
 	m_progressBar->setValue(100);
-	m_titleLabel->setText("完成: " + baseName);
+	m_titleLabel->setText("Done: " + baseName);
 	m_titleLabel->setStyleSheet("font-size: 11px; color: #44CC44;");
-	m_cancelBtn->setText("确定");
+	m_cancelBtn->setText("OK");
 	m_cancelBtn->setEnabled(true);
 	m_cancelBtn->setStyleSheet(
 		"QPushButton {"
@@ -100,10 +103,10 @@ void ImportProgressDialog::showSuccess(const QString& baseName) {
 void ImportProgressDialog::showError(const QString& error) {
 	m_progressBar->setRange(0, 100);
 	m_progressBar->setValue(0);
-	m_titleLabel->setText("分析失败");
+	m_titleLabel->setText("Analysis Failed");
 	m_titleLabel->setStyleSheet("font-size: 11px; color: #FF4444;");
 	appendLog(error);
-	m_cancelBtn->setText("关闭");
+	m_cancelBtn->setText("Close");
 	m_cancelBtn->setEnabled(true);
 	m_cancelBtn->setStyleSheet(
 		"QPushButton {"

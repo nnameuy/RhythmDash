@@ -20,7 +20,7 @@ public:
 	void advance(int phase) override;
 	bool isDead() const { return m_dead; }
 
-	/* #1 粒子对象池：重置粒子状态以复用 */
+	// 粒子对象池：重置粒子状态以复用
 	void reset(qreal x, qreal y, qreal vx, qreal vy,
 		const QColor& color, int lifeMs, int size);
 

@@ -75,14 +75,14 @@ git push origin master
 
 ### 1.3 常用 Git 命令速查
 
-| 命令 | 作用 | 使用场景 |
-|------|------|----------|
-| `git status` | 查看哪些文件改了 | 开始工作前看一眼 |
-| `git log --oneline` | 查看提交历史 | 想看之前做了什么 |
-| `git diff` | 查看具体改了什么内容 | 提交前确认改动 |
-| `git pull origin master` | 拉取远程更新 | 协作时开始工作前先拉 |
-| `git checkout -- <文件>` | 撤销某个文件的改动 | 改错了想回到上次提交的状态 |
-| `git reset --soft HEAD~1` | 撤销最近一次 commit（保留改动） | commit 写错了备注 |
+| 命令                        | 作用                  | 使用场景          |
+| ------------------------- | ------------------- | ------------- |
+| `git status`              | 查看哪些文件改了            | 开始工作前看一眼      |
+| `git log --oneline`       | 查看提交历史              | 想看之前做了什么      |
+| `git diff`                | 查看具体改了什么内容          | 提交前确认改动       |
+| `git pull origin master`  | 拉取远程更新              | 协作时开始工作前先拉    |
+| `git checkout -- <文件>`    | 撤销某个文件的改动           | 改错了想回到上次提交的状态 |
+| `git reset --soft HEAD~1` | 撤销最近一次 commit（保留改动） | commit 写错了备注  |
 
 ### 1.4 .gitignore 是什么？
 
@@ -109,11 +109,13 @@ scripts/__pycache__/
 ### 1.5 协作时的黄金规则
 
 **开始工作前：**
+
 ```bash
 git pull origin master    # 先拉最新代码
 ```
 
 **结束时：**
+
 ```bash
 git add <文件>
 git commit -m "清楚描述改了什么"
@@ -129,6 +131,7 @@ git push origin master
 Qt 是一个 C++ 框架，提供了一套"搭积木"的工具——窗口、按钮、文本框、绘图画布，全部现成可用。很多知名软件都用 Qt 写的（VirtualBox、WPS、Telegram Desktop）。
 
 RhythmDash 用 Qt 的原因：
+
 - 跨平台：Windows / Mac / Linux 都能跑
 - 内置绘图系统：不需要学 OpenGL 就能做 2D 游戏
 - 内置音频播放：不需要额外库
@@ -193,6 +196,7 @@ C++ 里每个类分两个文件写：
 
 **.h 头文件 = "目录"**
 声明这个类有什么、能做什么，但不写具体怎么实现。
+
 ```cpp
 // Player.h
 class Player {
@@ -206,6 +210,7 @@ private:
 
 **.cpp 源文件 = "正文"**
 具体实现。
+
 ```cpp
 // Player.cpp
 #include "Player.h"
@@ -317,6 +322,7 @@ timer->start(16);  // 每 16 毫秒触发一次（≈ 60 FPS）
 ## 5. 第一章：显示一个窗口
 
 ### 目标
+
 写一个最小程序——弹出一个深色背景的空白窗口。
 
 ### 5.1 main.cpp —— 所有程序的入口
@@ -350,15 +356,15 @@ VS 中按 `Ctrl+F5`（直接运行）。应该看到一个深色空白窗口。
 
 ### 5.3 逐行解释
 
-| 代码 | 做什么 | 为什么需要 |
-|------|--------|------------|
-| `QApplication app(argc, argv)` | 初始化 Qt 框架 | 每个 Qt 程序第一行必须写 |
-| `QMainWindow window` | 创建一个窗口对象 | 带标题栏的标准窗口 |
-| `setWindowTitle(...)` | 设置标题栏文字 | 不然标题栏是空的 |
-| `resize(960, 540)` | 设置窗口像素大小 | 16:9 比例 |
-| `setStyleSheet(...)` | 设置 CSS 样式 | Qt 支持类似网页的 CSS |
-| `window.show()` | 让窗口显示出来 | 默认不可见，必须调 show() |
-| `app.exec()` | 启动事件循环 | 程序开始"等"用户操作 |
+| 代码                             | 做什么       | 为什么需要            |
+| ------------------------------ | --------- | ---------------- |
+| `QApplication app(argc, argv)` | 初始化 Qt 框架 | 每个 Qt 程序第一行必须写   |
+| `QMainWindow window`           | 创建一个窗口对象  | 带标题栏的标准窗口        |
+| `setWindowTitle(...)`          | 设置标题栏文字   | 不然标题栏是空的         |
+| `resize(960, 540)`             | 设置窗口像素大小  | 16:9 比例          |
+| `setStyleSheet(...)`           | 设置 CSS 样式 | Qt 支持类似网页的 CSS   |
+| `window.show()`                | 让窗口显示出来   | 默认不可见，必须调 show() |
+| `app.exec()`                   | 启动事件循环    | 程序开始"等"用户操作      |
 
 ### 5.4 自查清单
 
@@ -372,6 +378,7 @@ VS 中按 `Ctrl+F5`（直接运行）。应该看到一个深色空白窗口。
 ## 6. 第二章：在窗口里画画
 
 ### 目标
+
 在窗口中央放一个 QGraphicsView，里面放一个 QGraphicsScene，画几个彩色方块。
 
 ### 6.1 理解 QGraphicsView + QGraphicsScene
@@ -391,6 +398,7 @@ VS 中按 `Ctrl+F5`（直接运行）。应该看到一个深色空白窗口。
 不要把代码全堆在 main.cpp 里。用单独的 MainWindow 类。
 
 **MainWindow.h**
+
 ```cpp
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
@@ -418,6 +426,7 @@ private:
 ```
 
 **MainWindow.cpp**
+
 ```cpp
 #include "MainWindow.h"
 #include <QGraphicsView>
@@ -462,6 +471,7 @@ void MainWindow::setupUI()
 ```
 
 **main.cpp**
+
 ```cpp
 #include <QApplication>
 #include "MainWindow.h"
@@ -529,6 +539,7 @@ Y 坐标
 ### 7.2 Player 类
 
 **Player.h**
+
 ```cpp
 #ifndef PLAYER_H
 #define PLAYER_H
@@ -562,6 +573,7 @@ private:
 > **与之前的区别：** 基类从 `QGraphicsRectItem` 变成了 `QGraphicsPixmapItem`，删掉了 `H_SPEED`（水平速度），`PLAYER_X` 的语义从"初始位置"变成了"固定锚点"。`V_SPEED` 从 5 提高到 8，因为现在只有垂直方向有速度。
 
 **Player.cpp**
+
 ```cpp
 #include "Player.h"
 #include <QPainter>
@@ -612,6 +624,7 @@ void Player::advance(int phase)
 ```
 
 > **与之前的区别：**
+> 
 > - 构造函数用 `QPainter` 在 `QPixmap` 上画了一个白色方块，而不是 `setRect()`+`setBrush()`。这样做的好处是：以后换图片素材时，只需把画方块的 5 行代码换成 `pixmap.load("player.png")` 即可，类的继承关系不用改。
 > - `advance()` 中删掉了 `pos().x() + H_SPEED`，X 始终设为 `PLAYER_X`。玩家不再右移，只做上下运动。
 
@@ -620,6 +633,7 @@ void Player::advance(int phase)
 在 MainWindow 中重写 `keyPressEvent()` 监听按键。
 
 **MainWindow.h 中新增：**
+
 ```cpp
 class Player;  // 前置声明，放在其他前置声明旁边
 
@@ -632,6 +646,7 @@ protected:
 ```
 
 **MainWindow.cpp 中 setupUI() 新增末尾：**
+
 ```cpp
 // 5. 创建玩家
 m_player = new Player();
@@ -639,6 +654,7 @@ m_scene->addItem(m_player);
 ```
 
 **MainWindow.cpp 中新增 keyPressEvent：**
+
 ```cpp
 #include <QKeyEvent>
 
@@ -664,6 +680,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 目前玩家还不会自己动——需要 QTimer 每帧调用场景的 `advance()`，Qt 会自动推动每一个 item 的 `advance()`。
 
 **MainWindow.h 中新增：**
+
 ```cpp
 #include <QTimer>
 
@@ -672,6 +689,7 @@ QTimer *m_timer;
 ```
 
 **MainWindow.cpp 中 setupUI() 末尾新增：**
+
 ```cpp
 // 6. 启动游戏循环
 m_timer = new QTimer(this);
@@ -805,20 +823,20 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 
 如果你已经按旧版教程写完了代码，只需要改这些地方：
 
-| 文件 | 行/位置 | 旧代码 | 新代码 |
-|------|---------|--------|--------|
-| `Player.h` | include | `<QGraphicsRectItem>` | `<QGraphicsPixmapItem>` |
-| `Player.h` | 类声明 | `class Player : public QGraphicsRectItem` | `class Player : public QGraphicsPixmapItem` |
-| `Player.h` | 成员变量 | `H_SPEED = 5` | 整行删掉 |
-| `Player.h` | 成员变量 | `V_SPEED = 5` | `V_SPEED = 8` |
-| `Player.h` | 成员变量 | `PLAYER_X = 300` | `PLAYER_X = 200` |
-| `Player.cpp` | include | `<QBrush>` | `<QPainter>` |
-| `Player.cpp` | 构造函数 | `QGraphicsRectItem(parent)` | `QGraphicsPixmapItem(parent)` |
-| `Player.cpp` | 构造函数 | `setRect(...); setBrush(...); setPen(...);` | 用 QPainter 画方块（见上方代码） |
-| `Player.cpp` | advance() | `qreal newX = pos().x() + H_SPEED;` | 整行删掉 |
-| `Player.cpp` | advance() | `setPos(newX, newY);` | `setPos(PLAYER_X, newY);` |
-| `MainWindow.h` | — | **不需要改动** | — |
-| `MainWindow.cpp` | — | **不需要改动** | — |
+| 文件               | 行/位置      | 旧代码                                         | 新代码                                         |
+| ---------------- | --------- | ------------------------------------------- | ------------------------------------------- |
+| `Player.h`       | include   | `<QGraphicsRectItem>`                       | `<QGraphicsPixmapItem>`                     |
+| `Player.h`       | 类声明       | `class Player : public QGraphicsRectItem`   | `class Player : public QGraphicsPixmapItem` |
+| `Player.h`       | 成员变量      | `H_SPEED = 5`                               | 整行删掉                                        |
+| `Player.h`       | 成员变量      | `V_SPEED = 5`                               | `V_SPEED = 8`                               |
+| `Player.h`       | 成员变量      | `PLAYER_X = 300`                            | `PLAYER_X = 200`                            |
+| `Player.cpp`     | include   | `<QBrush>`                                  | `<QPainter>`                                |
+| `Player.cpp`     | 构造函数      | `QGraphicsRectItem(parent)`                 | `QGraphicsPixmapItem(parent)`               |
+| `Player.cpp`     | 构造函数      | `setRect(...); setBrush(...); setPen(...);` | 用 QPainter 画方块（见上方代码）                       |
+| `Player.cpp`     | advance() | `qreal newX = pos().x() + H_SPEED;`         | 整行删掉                                        |
+| `Player.cpp`     | advance() | `setPos(newX, newY);`                       | `setPos(PLAYER_X, newY);`                   |
+| `MainWindow.h`   | —         | **不需要改动**                                   | —                                           |
+| `MainWindow.cpp` | —         | **不需要改动**                                   | —                                           |
 
 改动量：Player.h 约 5 处，Player.cpp 约 10 行，MainWindow 零改动。
 
@@ -829,6 +847,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 ### 目标
 
 三件事：
+
 1. **背景循环滚动**——制造"向前跑"的视觉
 2. **障碍物从右侧生成**，向左移动接近玩家
 3. 用 GameScene 总管游戏逻辑，MainWindow 保持简洁
@@ -865,6 +884,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 ```
 
 **ScrollingBackground.h**
+
 ```cpp
 #ifndef SCROLLINGBACKGROUND_H
 #define SCROLLINGBACKGROUND_H
@@ -894,6 +914,7 @@ private:
 ```
 
 **ScrollingBackground.cpp**
+
 ```cpp
 #include "ScrollingBackground.h"
 #include <QGraphicsScene>
@@ -962,6 +983,7 @@ void ScrollingBackground::advance()
 ```
 
 > **关键解释：**
+> 
 > - `setZValue(-1)` 让背景图块始终渲染在最底层（Player 默认 Z=0，障碍物也是 0）
 > - `m_speed / 60.0` 把"像素/秒"换算成"像素/帧"
 > - 两个图块互相"追逐"：谁先出左边界，谁就跳到另一个后面继续跑
@@ -970,6 +992,7 @@ void ScrollingBackground::advance()
 ### 8.4 GameEntity 类
 
 **GameEntity.h**
+
 ```cpp
 #ifndef GAMEENTITY_H
 #define GAMEENTITY_H
@@ -994,6 +1017,7 @@ private:
 ```
 
 **GameEntity.cpp**
+
 ```cpp
 #include "GameEntity.h"
 
@@ -1023,6 +1047,7 @@ void GameEntity::advance(int phase)
 第三章我们把 QTimer 和 Player 都放在了 MainWindow 里。现在把游戏逻辑抽到一个单独的 GameScene 类中，让 MainWindow 保持简洁。
 
 **GameScene.h**
+
 ```cpp
 #ifndef GAMESCENE_H
 #define GAMESCENE_H
@@ -1068,6 +1093,7 @@ private:
 ```
 
 **GameScene.cpp**
+
 ```cpp
 #include "GameScene.h"
 #include "Player.h"
@@ -1154,6 +1180,7 @@ void GameScene::tick()
 MainWindow 现在只需要创建 GameScene，不再直接管理 Player 和 QTimer。
 
 **MainWindow.h 简化版：**
+
 ```cpp
 // m_player 和 m_timer 删掉，换成：
 class GameScene;
@@ -1162,6 +1189,7 @@ GameScene *m_scene;  // 类型从 QGraphicsScene* 改成 GameScene*
 ```
 
 **MainWindow.cpp 的 setupUI()：**
+
 ```cpp
 void MainWindow::setupUI()
 {
@@ -1183,6 +1211,7 @@ void MainWindow::setupUI()
 keyPressEvent 不变，仍然通过 `m_scene->player()->goUp()` 访问玩家。
 
 > **MainWindow 的改动要点：**
+> 
 > - 原来 `QGraphicsScene` → 改为 `GameScene`（一个字母之差）
 > - 原来手动 `m_player` / `m_timer` → 交给 GameScene 内部管理
 > - `setupUI()` 末尾加一行 `m_scene->startGame()`
@@ -1211,6 +1240,7 @@ Qt 提供 `QMediaPlayer` 播放音频。需要在 CMakeLists.txt 中链接 `Qt6:
 ### 9.2 AudioPlayer 类
 
 **AudioPlayer.h**
+
 ```cpp
 #ifndef AUDIOPLAYER_H
 #define AUDIOPLAYER_H
@@ -1244,6 +1274,7 @@ private:
 ```
 
 **AudioPlayer.cpp**
+
 ```cpp
 #include "AudioPlayer.h"
 
@@ -1406,23 +1437,23 @@ m_stack->setCurrentIndex(0);  // 初始显示主菜单
 
 ### 11.2 编译报错怎么办？
 
-| 错误类型 | 常见原因 | 解决办法 |
-|----------|----------|----------|
-| `undefined reference to` | 忘了在 CMakeLists.txt 里加 .cpp | 把新文件加到 add_executable 里 |
-| `No such file or directory` | include 路径写错了 | 检查 #include 里的路径 |
-| `'Q_OBJECT'` 相关错误 | .h 文件有 Q_OBJECT 但没被 moc 处理 | 确认有 `set(CMAKE_AUTOMOC ON)` |
-| `cannot open file 'Qt6xxx.lib'` | Qt 模块没链接 | 在 find_package 和 target_link_libraries 里加那个模块 |
+| 错误类型                            | 常见原因                       | 解决办法                                          |
+| ------------------------------- | -------------------------- | --------------------------------------------- |
+| `undefined reference to`        | 忘了在 CMakeLists.txt 里加 .cpp | 把新文件加到 add_executable 里                       |
+| `No such file or directory`     | include 路径写错了              | 检查 #include 里的路径                              |
+| `'Q_OBJECT'` 相关错误               | .h 文件有 Q_OBJECT 但没被 moc 处理 | 确认有 `set(CMAKE_AUTOMOC ON)`                   |
+| `cannot open file 'Qt6xxx.lib'` | Qt 模块没链接                   | 在 find_package 和 target_link_libraries 里加那个模块 |
 
 ### 11.3 有用的 VS 快捷键
 
-| 快捷键 | 功能 |
-|--------|------|
-| `Ctrl+Shift+B` | 编译 |
-| `F5` | 调试运行 |
-| `Ctrl+F5` | 直接运行（不调试）|
-| `F12` | 跳转到定义 |
-| `Ctrl+-` | 跳回去 |
-| `Ctrl+K, Ctrl+D` | 自动格式化代码 |
+| 快捷键              | 功能        |
+| ---------------- | --------- |
+| `Ctrl+Shift+B`   | 编译        |
+| `F5`             | 调试运行      |
+| `Ctrl+F5`        | 直接运行（不调试） |
+| `F12`            | 跳转到定义     |
+| `Ctrl+-`         | 跳回去       |
+| `Ctrl+K, Ctrl+D` | 自动格式化代码   |
 
 ---
 
@@ -1463,6 +1494,7 @@ m_stack->setCurrentIndex(0);  // 初始显示主菜单
 **原因**：网络问题（GitHub 在国内可能间歇连不上）。
 
 **解决**：
+
 - 等几分钟再试
 - 开 VPN/代理
 - 在 VS Code / GitHub Desktop 里 push

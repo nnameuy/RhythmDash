@@ -28,7 +28,7 @@ public:
 
 	qint64 positionMs() const;
 
-	/* #8 音量控制 */
+	// 音量控制
 	void setVolume(float volume);  // 0.0 ~ 1.0
 	float volume() const;
 
@@ -46,4 +46,3 @@ private:
 };
 
 #endif
-

@@ -139,7 +139,7 @@ void Player::applyKnockback(int direction) {
 void Player::advance(int phase) {
 	if (phase == 0) return;
 
-	/* === 碰撞弹开（优先级最高，覆盖正常移动） === */
+	// 碰撞弹开（优先级最高，覆盖正常移动）
 	if (m_knockbackMs > 0) {
 		m_knockbackMs -= TICK_MS;
 		// 弹开方向：远离碰撞三角
@@ -162,12 +162,12 @@ void Player::advance(int phase) {
 		return;
 	}
 
-	/* === 垂直移动 === */
+	// 垂直移动
 	qreal newY = pos().y() + m_direction * V_SPEED;
 	newY = std::clamp(newY, (qreal)BOUND_TOP_Y, (qreal)BOUND_BOTTOM_Y);
 	setPos(PLAYER_X, newY);
 
-	/* === 击打动画（优先级最高） === */
+	// 击打动画（优先级最高）
 	if (m_hitAnimTimerMs > 0) {
 		m_hitAnimTimerMs -= TICK_MS;
 		if (m_hitAnimTimerMs <= 0) {
@@ -188,13 +188,13 @@ void Player::advance(int phase) {
 		return;
 	}
 
-	/* === 无敌帧递减 === */
+	// 无敌帧递减
 	if (m_invincibleMs > 0) {
 		m_invincibleMs -= TICK_MS;
 		if (m_invincibleMs <= 0) m_invincibleMs = 0;
 	}
 
-	/* === 帧动画 === */
+	// 帧动画
 	if (m_direction != 0) {
 		// 移动中：每 150ms 切换到下一帧
 		m_frameTimerMs += TICK_MS;
@@ -219,7 +219,7 @@ void Player::advance(int phase) {
 		setTransform(QTransform());
 	}
 
-	/* === 无敌闪烁效果 === */
+	// 无敌闪烁效果
 	if (m_invincibleMs > 0) {
 		int cycle = (m_invincibleMs / 80) % 2;
 		setOpacity(cycle == 0 ? 0.35 : 1.0);

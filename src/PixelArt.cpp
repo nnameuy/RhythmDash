@@ -1,11 +1,9 @@
-﻿#include "PixelArt.h"
+#include "PixelArt.h"
 #include <QPainter>
 #include <QHash>
 #include <cstdlib>
 
-/* ============================================================
- * #3 宝石像素图缓存（避免重复渲染同色同形宝石）
- * ============================================================ */
+// 宝石像素图缓存（避免重复渲染同色同形宝石）
 static QHash<QString, QPixmap> s_gemCache;
 
 static QString gemCacheKey(const QColor& color, GemShape shape, int scale) {
@@ -46,9 +44,7 @@ QPixmap makePixmapFromGrid(const std::vector<std::vector<QRgb>>& grid, int scale
 	return pixmap;
 }
 
-// ============================================================
 // 像素星星 (8×8)
-// ============================================================
 QPixmap makePixelStar(const QColor& color, int scale) {
 	using A = QRgb;
 	constexpr QRgb T = 0x00000000; // 透明
@@ -67,9 +63,7 @@ QPixmap makePixelStar(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素骷髅 (8×8)
-// ============================================================
 QPixmap makePixelSkull(const QColor& color, int scale) {
 	using A = QRgb;
 	constexpr QRgb T = 0x00000000;
@@ -89,10 +83,8 @@ QPixmap makePixelSkull(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 障碍物像素图
 // 每个 16×16 网格, scale=3 输出 48×48
-// ============================================================
 QPixmap makeEntityPixmap(const QString& type) {
 	constexpr QRgb T = 0x00000000;
 	constexpr int S = 3; // scale
@@ -154,9 +146,7 @@ QPixmap makeEntityPixmap(const QString& type) {
 	return solidRect(0xFF888888, 0xFF666666, 3, 3, 10, 10);
 }
 
-// ============================================================
 // 像素三角形（垂直渐变着色 + 偏斜 + 边缘增强）
-// ============================================================
 QPixmap makePixelTriangle(int baseWidth, int height, const QColor& color, bool pointingUp, int scale, double skew) {
 	constexpr int GRID = 48;
 	constexpr QRgb T = 0x00000000;
@@ -269,9 +259,7 @@ QPixmap makePixelTriangle(int baseWidth, int height, const QColor& color, bool p
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素击打宝石（菱形 + 高光）
-// ============================================================
 QPixmap makeHitGem(const QColor& color, int scale) {
 	constexpr int GRID = 16;
 	constexpr QRgb T = 0x00000000;
@@ -328,9 +316,7 @@ QPixmap makeHitGem(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素月亮（带环形山 + 月晕）
-// ============================================================
 QPixmap makePixelMoon(int diameterPx, int scale) {
 	constexpr QRgb T = 0x00000000;
 	constexpr QRgb H = 0xFFD0E8FF;   // 月面：冷青白（原暖黄）
@@ -381,9 +367,7 @@ QPixmap makePixelMoon(int diameterPx, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素云朵（经典积云造型：圆弧隆起 + 平底 + 边缘柔化）
-// ============================================================
 QPixmap makePixelCloud(int w, int h, int scale) {
 	constexpr QRgb T = 0x00000000;
 	constexpr QRgb C  = 0x90C8C4C4;  // 云体：暖灰半透明（比之前更亮更白）
@@ -442,10 +426,7 @@ QPixmap makePixelCloud(int w, int h, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-
-// ============================================================
 // 像素垃圾桶图标（12×10 网格）
-// ============================================================
 QPixmap makePixelTrash(int scale) {
 	constexpr int W = 12;
 	constexpr int H = 10;
@@ -470,9 +451,7 @@ QPixmap makePixelTrash(int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 应用图标：Player 形象 32×32
-// ============================================================
 QPixmap makePlayerIcon() {
 	constexpr QRgb T = 0x00000000;
 	constexpr QRgb D = 0xFF333333;
@@ -516,9 +495,7 @@ QPixmap makePlayerIcon() {
 	return pixmap;
 }
 
-// ============================================================
 // 像素击打宝石 — 方形（对角线定向）
-// ============================================================
 QPixmap makeHitGemSquare(const QColor& color, int scale) {
 	constexpr int GRID = 16;
 	constexpr QRgb T = 0x00000000;
@@ -559,9 +536,7 @@ QPixmap makeHitGemSquare(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素击打宝石 — 六边形
-// ============================================================
 QPixmap makeHitGemHex(const QColor& color, int scale) {
 	constexpr int GRID = 16;
 	constexpr QRgb T = 0x00000000;
@@ -601,9 +576,7 @@ QPixmap makeHitGemHex(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 像素击打宝石 — 四角星芒
-// ============================================================
 QPixmap makeHitGemStar(const QColor& color, int scale) {
 	constexpr int GRID = 16;
 	constexpr QRgb T = 0x00000000;
@@ -651,9 +624,7 @@ QPixmap makeHitGemStar(const QColor& color, int scale) {
 	return makePixmapFromGrid(grid, scale);
 }
 
-// ============================================================
 // 宝石分发器：根据形状类型生成对应宝石
-// ============================================================
 QPixmap makeHitGemShape(const QColor& color, GemShape shape, int scale) {
 	switch (shape) {
 		case GemShape::Diamond:  return makeHitGem(color, scale);
@@ -664,9 +635,7 @@ QPixmap makeHitGemShape(const QColor& color, GemShape shape, int scale) {
 	}
 }
 
-// ============================================================
 // 科技风霓虹配色映射
-// ============================================================
 QColor sciFiNeonColor(const QString& type) {
 	if (type == "onset_kick")      return QColor("#FF3355");
 	if (type == "hold_bass")       return QColor("#FF6633");
@@ -687,10 +656,8 @@ QColor sciFiCoreColor(const QString& type) {
 	return QColor("#001010");
 }
 
-// ============================================================
 // 科技风霓虹三角（48×48 网格）
 // 三层设计：霓虹发光边框 + CRT 扫描线 + 能量核心
-// ============================================================
 QPixmap makePixelTriangleSciFi(int baseWidth, int height,
 	const QColor& neonColor, const QColor& coreColor,
 	bool pointingUp, int scale, double skew)
@@ -805,4 +772,3 @@ QPixmap makePixelTriangleSciFi(int baseWidth, int height,
 
 	return makePixmapFromGrid(grid, scale);
 }
-

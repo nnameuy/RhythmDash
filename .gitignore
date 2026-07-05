@@ -3,7 +3,7 @@ build/
 RhythmDash/
 .vs/
 
-# Claude Code — 内部指引文件不上传 GitHub
+# Claude Code
 .claude/
 CLAUDE.md
 
@@ -15,3 +15,13 @@ assets/data/*.json
 
 # 调试可视化图片（本地测试用，不上传）
 assets/debug/
+
+# MSVC / CMake 构建产物
+out/
+CMakeUserPresets.json
+
+# 临时 / 杂项文件
+enc_temp_folder/
+NUL
+scores.json
+src/info.txt
