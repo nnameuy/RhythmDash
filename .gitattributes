@@ -1,0 +1,11 @@
+# 强制 GitHub Linguist 正确识别语言
+src/*.cpp linguist-language=C++
+src/*.h linguist-language=C++
+scripts/*.py linguist-language=Python
+CMakeLists.txt linguist-language=CMake
+
+# 排除非代码文件
+assets/audio/*.mp3 linguist-detectable=false
+assets/screenshots/*.png linguist-detectable=false
+assets/fonts/*.ttf linguist-vendored
+docs/*.pdf linguist-detectable=false
