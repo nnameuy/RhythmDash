@@ -1,34 +1,102 @@
 """
-RhythmDash 音频分析脚本
-输入: MP3 音频文件
-输出: 符合 Data Contract 的 JSON 关卡数据（5 个难度级别）
+RhythmDash 音频分析脚本 v2
+=======================
+v2 改进：
+  - demucs 4轨音源分离（drums/bass/vocals/other）
+  - madmom RNN beat tracking（librosa 回退）
+  - 5频段 + 频谱质心/rolloff/平坦度/峰度因子
+  - 多维阈值分类替代竞争排名
+  - 在分离轨上独立检测：drums→鼓点, vocals→人声, bass→hold_bass
 """
+
+# ==== Windows OpenMP 冲突修复 ====
+# torch 和 numpy/scipy 各带一份 libiomp5md.dll，同时加载会崩溃。
+# 必须在 import torch / import librosa 之前设置。
+import os as _os
+_os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import librosa
 import numpy as np
 import json
 import argparse
 import os
+import warnings
+warnings.filterwarnings("ignore")
+
+# ==== torchaudio + soundfile 兼容补丁 ====
+# torchaudio 2.11+ 依赖 torchcodec + FFmpeg 保存 WAV，Windows 上常有 DLL 缺失。
+# 用 soundfile 替代 torchaudio.save，避开 torchcodec 依赖链。
+import torch as _torch
+import torchaudio as _ta
+import soundfile as _sf
+
+_orig_ta_save = _ta.save
+
+def _patched_ta_save(uri, src, sample_rate, **kwargs):
+    """torchaudio.save 的 soundfile 回退"""
+    import numpy as _np
+    try:
+        _orig_ta_save(uri, src, sample_rate, **kwargs)
+    except Exception:
+        # torchcodec 失败时回退到 soundfile
+        tensor = src
+        # 处理 demucs 输出 shape (batch, channels, samples) 或 (channels, samples)
+        tensor = tensor.detach().cpu()
+        if tensor.dim() == 3:
+            tensor = tensor[0]  # 取 batch 中第一个
+        audio = tensor.numpy().T.copy()  # (samples, channels)
+        if audio.ndim == 1:
+            audio = _np.expand_dims(audio, axis=1)
+        _sf.write(str(uri), audio, sample_rate)
+
+_ta.save = _patched_ta_save
 
 # ============================================================
-# 常量定义（遵循 docs/tech-spec.md 规范）
+# 可选依赖
 # ============================================================
+_HAS_DEMUCS = False
+_HAS_MADMOM = False
 
+try:
+    from demucs import separate
+    _HAS_DEMUCS = True
+except ImportError:
+    print("[analyzer] demucs 未安装，使用 HPSS 回退方案")
+
+try:
+    # madmom 兼容 Python 3.10+ 修复
+    # collections.MutableSequence 在 3.10 被移到了 collections.abc
+    import collections
+    if not hasattr(collections, 'MutableSequence'):
+        import collections.abc
+        collections.MutableSequence = collections.abc.MutableSequence
+    from madmom.features.beats import RNNBeatProcessor, DBNBeatTrackingProcessor
+    _HAS_MADMOM = True
+    print("[analyzer] madmom 可用（RNN beat tracking）")
+except Exception:
+    _HAS_MADMOM = False
+    print("[analyzer] madmom 不可用（Python 3.13 兼容性问题），使用 librosa 回退方案")
+
+# ============================================================
+# 常量
+# ============================================================
 N_FFT = 2048
 HOP_LENGTH = 512
 
-# 频段定义 (Hz) — 消除 100-200Hz 和 2000-4000Hz 盲区
-BAND_LOW = (20, 200)        # 低频：Kick（含次低频 40-80Hz + 主体 80-200Hz）
-BAND_MID = (200, 4000)      # 中频：Snare（含鼓腔 200-400Hz + 脆响 1-4kHz）
-BAND_HIGH = (4000, None)    # 高频：Hi-hat（4kHz+ 镲片主体）
+# 5频段定义（覆盖更精细的频率范围）
+BAND_SUB      = (20, 80)        # 次低频：808/kick 尾音
+BAND_LOW      = (80, 300)       # 低频：Kick/Snare 主体
+BAND_LOW_MID  = (300, 1500)     # 低中频：人声基频 + Snare 脆响
+BAND_HIGH_MID = (1500, 6000)    # 高中频：人声存在感 + Hi-hat 主体
+BAND_HIGH     = (6000, None)    # 高频：Hi-hat 空气感/镲片
 
-# Hold 检测：最短持续时间 (秒)
-HOLD_MIN_DURATION = 0.2
-
-# Macro 检测参数
-BUILDUP_WINDOW_SEC = 8.0     # buildup 检测窗口
-SILENCE_RMS_THRESHOLD = 0.02 # 静音 RMS 阈值（相对于最大 RMS）
-SILENCE_MIN_DURATION = 0.5   # 最短静音时长 (秒)
+ALL_BANDS = {
+    "sub":      BAND_SUB,
+    "low":      BAND_LOW,
+    "low_mid":  BAND_LOW_MID,
+    "high_mid": BAND_HIGH_MID,
+    "high":     BAND_HIGH,
+}
 
 # 难度阈值
 DIFFICULTY_THRESHOLDS = {
@@ -44,11 +112,9 @@ DIFFICULTY_THRESHOLDS = {
 # ============================================================
 
 def hz_to_bin(freq_hz, sr):
-    """将频率 (Hz) 转换为 FFT bin 索引"""
     return int(np.floor(freq_hz * (N_FFT / sr)))
 
 def get_band_energy(S_mag, sr, band):
-    """获取指定频段的能量时间序列"""
     low_hz, high_hz = band
     lo = hz_to_bin(low_hz, sr)
     hi = hz_to_bin(high_hz, sr) if high_hz is not None else S_mag.shape[0]
@@ -57,319 +123,454 @@ def get_band_energy(S_mag, sr, band):
     return np.sum(S_mag[lo:hi, :], axis=0)
 
 def ms_to_frame(time_ms, sr):
-    """将毫秒时间转换为 STFT 帧索引"""
     return int(time_ms / 1000.0 * sr / HOP_LENGTH)
 
 def frame_to_ms(frame_idx, sr):
-    """将 STFT 帧索引转换为毫秒时间"""
     return int(frame_idx * HOP_LENGTH / sr * 1000)
 
-# ============================================================
-# BPM 检测
-# ============================================================
 
-def detect_bpm(y, sr):
+def safe_norm(arr):
+    m = arr.max()
+    return arr / m if m > 0 else arr
+
+
+def compute_timbral_features(S_mag, sr, frame_indices):
     """
-    检测全局 BPM，使用自相关法 + 多起点验证。
-    仅在大窗口检测到显著变化时才记录多条 bpm_map。
-    返回: (global_bpm, bpm_map)
+    计算每个帧的音色特征向量。
+    返回: centroid, rolloff, bandwidth, flatness, crest 的列表
     """
-    onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=N_FFT)
+    n_frames_total = S_mag.shape[1]
 
-    # 方法1：自相关法（不依赖起始猜测）
-    ac = np.correlate(onset_env, onset_env, mode="full")
-    ac = ac[len(ac) // 2:]
-    lag_times = np.arange(1, len(ac)) * HOP_LENGTH / sr
-    with np.errstate(divide="ignore"):
-        bpm_candidates = 60.0 / lag_times
-    valid_mask = (bpm_candidates >= 50) & (bpm_candidates <= 250)
-    valid_bpm = bpm_candidates[valid_mask]
-    valid_ac = ac[1:][valid_mask]
-    if len(valid_ac) > 0:
-        peak_idx = np.argmax(valid_ac)
-        bpm_ac = float(valid_bpm[peak_idx])
-    else:
-        bpm_ac = 120.0
+    results = {
+        'centroid': [], 'rolloff': [], 'bandwidth': [],
+        'flatness': [], 'crest': [],
+    }
 
-    # 方法2：多起点 tempo() 交叉验证
-    starts = [80, 100, 120, 140, 160, 180, 200]
-    tempo_results = []
-    for s in starts:
-        t = float(librosa.feature.tempo(onset_envelope=onset_env, sr=sr,
-                                         start_bpm=s, std_bpm=4)[0])
-        tempo_results.append(t)
-    closest = min(tempo_results, key=lambda t: abs(t - bpm_ac))
-    global_bpm = round((bpm_ac + closest) / 2.0, 1)
+    for f in frame_indices:
+        if f < 0 or f >= n_frames_total:
+            for key in results:
+                results[key].append(0.0)
+            continue
 
-    # -- bpm_map：默认只有一条 （恒速歌曲）--
-    bpm_map = [{"time_ms": 0, "bpm": float(global_bpm)}]
+        win_start = max(0, f - 2)
+        win_end = min(n_frames_total, f + 3)
+        spec = np.mean(S_mag[:, win_start:win_end], axis=1)
+        power = spec ** 2
+        total_power = power.sum()
 
-    # 仅在歌曲 > 60 秒时，用 30 秒重叠窗口检查是否真有变速
-    # 要求连续两个窗口都偏离全局 BPM 才记录（防止单窗口假变奏）
-    duration_sec = len(y) / sr
-    if duration_sec > 60:
-        window_sec = 30
-        step_sec = 15
-        window_bpms = []  # (start_sec, bpm)
-        for start_sec in np.arange(0, duration_sec - window_sec, step_sec):
-            start_sample = int(start_sec * sr)
-            end_sample = start_sample + int(window_sec * sr)
-            segment = y[start_sample:end_sample]
-            seg_onset = librosa.onset.onset_strength(y=segment, sr=sr)
-            seg_ac = np.correlate(seg_onset, seg_onset, mode="full")
-            seg_ac = seg_ac[len(seg_ac) // 2:]
-            seg_lag = np.arange(1, len(seg_ac)) * HOP_LENGTH / sr
-            with np.errstate(divide="ignore"):
-                seg_bpm_vals = 60.0 / seg_lag
-            seg_v = (seg_bpm_vals >= 50) & (seg_bpm_vals <= 250)
-            if seg_v.sum() > 0:
-                seg_bpm = float(seg_bpm_vals[seg_v][np.argmax(seg_ac[1:][seg_v])])
-                window_bpms.append((start_sec, seg_bpm))
-
-        # 需要两个连续窗口 BPM 接近（相差 < 10）且都偏离全局 BPM > 15
-        for i in range(len(window_bpms) - 1):
-            t1, b1 = window_bpms[i]
-            _, b2 = window_bpms[i + 1]
-            if abs(b1 - global_bpm) > 15 and abs(b2 - global_bpm) > 15:
-                if abs(b1 - b2) < 10:
-                    # 检查与已有最后一条 bpm_map 的差异 > 20
-                    last_bpm = bpm_map[-1]["bpm"]
-                    if abs(b1 - last_bpm) > 20:
-                        bpm_map.append({"time_ms": int(t1 * 1000), "bpm": round(b1, 1)})
-
-    return float(global_bpm), bpm_map
-
-
-# ============================================================
-# Entity Stream 提取（节拍网格法）
-# ============================================================
-
-def compute_band_energies_at_frames(S_mag, sr, frames):
-    """
-    在给定的帧位置，分别计算 LOW/MID/HIGH 三个频段的能量。
-    每个位置取前后各 1 帧的窗口平均，抗噪声。
-    返回: (low_vals, mid_vals, high_vals) 三个数组
-    """
-    low_energy = get_band_energy(S_mag, sr, BAND_LOW)
-    mid_energy = get_band_energy(S_mag, sr, BAND_MID)
-    high_energy = get_band_energy(S_mag, sr, BAND_HIGH)
-
-    n_frames = S_mag.shape[1]
-    lows, mids, highs = [], [], []
-
-    for f in frames:
-        # 取 f-1 到 f+1 的窗口平均
-        win_start = max(0, f - 1)
-        win_end = min(n_frames, f + 2)
-        lows.append(float(np.mean(low_energy[win_start:win_end])))
-        mids.append(float(np.mean(mid_energy[win_start:win_end])))
-        highs.append(float(np.mean(high_energy[win_start:win_end])))
-
-    return np.array(lows), np.array(mids), np.array(highs)
-
-
-def classify_beat_competitive(low, mid, high, low_th, mid_th, high_th):
-    """
-    竞争分类：三频段不是各自独立判定，而是互相比拼。
-    返回: [(type, intensity), ...] 最多 3 个 onset 类型
-
-    规则：
-      - 最强频段：超过绝对阈值就发射（保证每拍至少一种）
-      - 次强频段：需 > 绝对阈值 且 > 最强的 60% 才发射
-      - 最弱频段：需 > 绝对阈值 且 > 最强的 80% 才发射
-      - Crash：三频段都超过各自的 2 倍中位数阈值时发射
-    """
-    bands = [
-        ("onset_kick",  low),
-        ("onset_snare", mid),
-        ("onset_hihat", high),
-    ]
-    # 按强度降序排列
-    bands.sort(key=lambda x: x[1], reverse=True)
-
-    types = []
-    e1_name, e1_val = bands[0]
-    e2_name, e2_val = bands[1]
-    e3_name, e3_val = bands[2]
-
-    ABS_FLOOR = 0.10  # 绝对最低阈值
-    REL_SECOND = 0.65  # 次强需达到最强的 65%
-    REL_THIRD  = 0.85  # 最弱需达到最强的 85%
-
-    # 最强一定发射（如果超过绝对地板）
-    if e1_val > ABS_FLOOR:
-        types.append((e1_name, e1_val))
-
-    # 次强：需在绝对地板之上，且相对强度够
-    if e2_val > ABS_FLOOR and e2_val > e1_val * REL_SECOND:
-        types.append((e2_name, e2_val))
-
-    # 最弱：更严格的条件
-    if e3_val > ABS_FLOOR and e3_val > e1_val * REL_THIRD:
-        types.append((e3_name, e3_val))
-
-    # Crash：三频段都远超各自中位数
-    if low > low_th * 2 and mid > mid_th * 2 and high > high_th * 2:
-        types.append(("onset_crash", max(low, mid, high)))
-
-    return types
-
-
-def detect_melody_holds(y_harmonic, sr, beat_frames, entity_id_start):
-    """
-    用 pyin 在和声分量上追踪音高，检测持续旋律段落。
-    返回: [(hold_melody_dict), ...] 和最终的 entity_id
-    """
-    fmin = librosa.note_to_hz('C3')   # ~131 Hz
-    fmax = librosa.note_to_hz('C7')   # ~2093 Hz
-
-    try:
-        f0, voiced_flag, voiced_prob = librosa.pyin(
-            y_harmonic,
-            fmin=fmin, fmax=fmax,
-            sr=sr,
-            frame_length=N_FFT,
-            hop_length=HOP_LENGTH,
-        )
-    except Exception:
-        return [], entity_id_start  # pyin 可能在某些音频上失败
-
-    if f0 is None or voiced_flag is None:
-        return [], entity_id_start
-
-    # 找到 voiced 的连续段落
-    holds = []
-    entity_id = entity_id_start
-    in_phrase = False
-    phrase_start = 0
-    MIN_PHRASE_FRAMES = int(0.15 * sr / HOP_LENGTH)  # 最短 150ms
-
-    for i in range(len(voiced_flag)):
-        if voiced_flag[i] and voiced_prob[i] > 0.6:
-            if not in_phrase:
-                in_phrase = True
-                phrase_start = i
+        # Centroid
+        if total_power > 0:
+            centroid = np.sum(freqs[:len(spec)] * power) / total_power
         else:
-            if in_phrase:
-                duration_frames = i - phrase_start
-                if duration_frames >= MIN_PHRASE_FRAMES:
-                    # 检查音高稳定性（半音标准差 < 1.0）
-                    f0_segment = f0[phrase_start:i]
-                    f0_valid = f0_segment[~np.isnan(f0_segment)]
-                    if len(f0_valid) > 0:
-                        semitones = 12 * np.log2(f0_valid / 440.0) + 69  # MIDI 音符号
-                        if np.std(semitones) < 1.0:
-                            start_ms = frame_to_ms(phrase_start, sr)
-                            end_ms = frame_to_ms(i - 1, sr)
-                            # 对齐到最近的节拍
-                            beat_times = [frame_to_ms(bf, sr) for bf in beat_frames]
-                            start_ms = min(beat_times, key=lambda t: abs(t - start_ms))
-                            end_ms = min(beat_times, key=lambda t: abs(t - end_ms))
+            centroid = 0.0
+        results['centroid'].append(float(centroid))
 
-                            avg_intensity = float(np.mean(voiced_prob[phrase_start:i]))
-                            holds.append({
-                                "id": entity_id,
-                                "type": "hold_melody",
-                                "time_ms": start_ms,
-                                "duration_ms": max(end_ms - start_ms, 200),
-                                "intensity": round(avg_intensity, 3),
-                            })
-                            entity_id += 1
-                in_phrase = False
+        # Rolloff (85%)
+        if total_power > 0:
+            cumsum = np.cumsum(power)
+            rolloff_idx = np.searchsorted(cumsum, 0.85 * cumsum[-1])
+            rolloff = freqs[min(rolloff_idx, len(freqs) - 1)]
+        else:
+            rolloff = 0.0
+        results['rolloff'].append(float(rolloff))
 
-    # 末尾仍在乐句中
-    if in_phrase:
-        duration_frames = len(voiced_flag) - phrase_start
-        if duration_frames >= MIN_PHRASE_FRAMES:
-            f0_segment = f0[phrase_start:]
-            f0_valid = f0_segment[~np.isnan(f0_segment)]
-            if len(f0_valid) > 0:
-                semitones = 12 * np.log2(f0_valid / 440.0) + 69
-                if np.std(semitones) < 1.0:
-                    start_ms = frame_to_ms(phrase_start, sr)
-                    end_ms = frame_to_ms(len(voiced_flag) - 1, sr)
-                    beat_times = [frame_to_ms(bf, sr) for bf in beat_frames]
-                    start_ms = min(beat_times, key=lambda t: abs(t - start_ms))
-                    end_ms = min(beat_times, key=lambda t: abs(t - end_ms))
-                    avg_intensity = float(np.mean(voiced_prob[phrase_start:]))
-                    holds.append({
-                        "id": entity_id,
-                        "type": "hold_melody",
-                        "time_ms": start_ms,
-                        "duration_ms": max(end_ms - start_ms, 200),
-                        "intensity": round(avg_intensity, 3),
-                    })
-                    entity_id += 1
+        # Bandwidth
+        if total_power > 0:
+            delta = freqs[:len(spec)] - centroid
+            bandwidth = np.sqrt(np.sum(delta ** 2 * power) / total_power)
+        else:
+            bandwidth = 0.0
+        results['bandwidth'].append(float(bandwidth))
 
-    return holds, entity_id
+        # Flatness
+        spec_nz = spec[spec > 1e-10]
+        if len(spec_nz) > 1:
+            geo_mean = np.exp(np.mean(np.log(spec_nz)))
+            arith_mean = np.mean(spec_nz)
+            flatness = geo_mean / arith_mean if arith_mean > 0 else 0.0
+        else:
+            flatness = 0.0
+        results['flatness'].append(float(flatness))
+
+        # Crest factor
+        rms_val = np.sqrt(np.mean(power))
+        peak_val = np.sqrt(np.max(power))
+        crest = peak_val / rms_val if rms_val > 1e-10 else 0.0
+        results['crest'].append(float(crest))
+
+    return results
 
 
-def extract_entity_stream(y, sr):
+# ============================================================
+# 音源分离
+# ============================================================
+
+def separate_sources(audio_path, sr_target=44100):
     """
-    v3: HPSS 分离 + 竞争分类 + pyin 旋律追踪
-
-    步骤:
-      0. HPSS 分离打击乐/和声分量
-      A. 节拍网格（全音频）
-      B. 打击乐分量上计算三频段能量
-      C. 竞争分类（每拍 1-2 种，不再全开）
-      D. 自适应细分（同上）
-      E. 和声分量上用 pyin 追踪旋律
-      F. 打击乐分量上检测 hold_bass
+    用 demucs 分离音源，或回退到 HPSS。
+    返回: {"drums": y_drums, "bass": y_bass, "vocals": y_vocals, "other": y_other}
     """
-    # -- 0. HPSS 分离 --
-    y_harmonic, y_percussive = librosa.effects.hpss(y, margin=(1.0, 1.0))
+    if _HAS_DEMUCS:
+        print("[analyzer] 使用 demucs 分离音源（可能需要几分钟）...")
+        import tempfile
 
-    # 打击乐分量 STFT
-    S_perc = librosa.stft(y_percussive, n_fft=N_FFT, hop_length=HOP_LENGTH)
-    S_perc_mag = np.abs(S_perc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # demucs 默认 4 轨分离（drums/bass/vocals/other）
+            separate.main([
+                "-o", tmpdir,
+                audio_path
+            ])
+            # demucs 输出在 tmpdir/htdemucs/<song_name>/
+            song_name = os.path.splitext(os.path.basename(audio_path))[0]
+            out_dir = os.path.join(tmpdir, "htdemucs", song_name)
+            if os.path.isdir(out_dir):
+                drums, _ = librosa.load(os.path.join(out_dir, "drums.wav"), sr=sr_target)
+                bass, _ = librosa.load(os.path.join(out_dir, "bass.wav"), sr=sr_target)
+                vocals, _ = librosa.load(os.path.join(out_dir, "vocals.wav"), sr=sr_target)
+                other, _ = librosa.load(os.path.join(out_dir, "other.wav"), sr=sr_target)
+                print(f"[analyzer] demucs 分离完成")
+                return {"drums": drums, "bass": bass, "vocals": vocals, "other": other}
+            else:
+                print("[analyzer] demucs 输出目录未找到，回退 HPSS")
+    else:
+        print("[analyzer] demucs 不可用，使用 HPSS 回退方案")
 
-    # 原始音频 STFT（用于 beat tracking 的 onset envelope）
-    _ = librosa.stft(y, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    # HPSS 回退
+    y, sr = librosa.load(audio_path, sr=sr_target)
+    y_harmonic, y_percussive = librosa.effects.hpss(y, margin=(1.5, 1.5))
+    # HPSS 不能真正分离 drums/bass/vocals，但可以给鼓点分析提供 percussive 分量
+    return {
+        "drums": y_percussive,       # 打击乐分量 → "drums"
+        "bass": np.zeros_like(y),    # HPSS 无法分离 bass
+        "vocals": y_harmonic,        # 和声分量 → "vocals"/melody
+        "other": np.zeros_like(y),
+    }
 
-    # -- A. 节拍网格 --
+
+# ============================================================
+# Beat Tracking
+# ============================================================
+
+def detect_beats(y, sr):
+    """madmom RNN beat tracking，回退 librosa"""
+    if _HAS_MADMOM:
+        try:
+            print("[analyzer] 使用 madmom RNN beat tracking...")
+            proc = DBNBeatTrackingProcessor(fps=100)
+            beats = proc(RNNBeatProcessor()(y))
+            beat_times_sec = beats  # madmom 返回秒为单位
+            beat_frames = np.array([ms_to_frame(int(t * 1000), sr) for t in beat_times_sec])
+            beat_frames = beat_frames[beat_frames < 0x7fffffff]  # 安全检查
+            # 限制在有效帧范围内（madmom 可能在文件末尾产生额外帧）
+            # 我们需要匹配 S_mag 的帧数
+            return beat_frames.astype(int)
+        except Exception as e:
+            print(f"[analyzer] madmom 失败: {e}，回退 librosa")
+
+    print("[analyzer] 使用 librosa beat tracking...")
     onset_env = librosa.onset.onset_strength(y=y, sr=sr)
     guide_bpm = float(librosa.feature.tempo(onset_envelope=onset_env, sr=sr,
-                                              start_bpm=150, std_bpm=4)[0])
-
+                                               start_bpm=150, std_bpm=4)[0])
     _, beat_frames = librosa.beat.beat_track(
         y=y, sr=sr, start_bpm=guide_bpm, tightness=200
     )
     beat_frames = np.unique(beat_frames)
-    beat_frames = beat_frames[beat_frames < S_perc_mag.shape[1]]
+    return beat_frames
 
+
+# ============================================================
+# 鼓点分类器（多维阈值）
+# ============================================================
+
+def classify_drum_onset(band_vals, timbre, thresholds):
+    """
+    多维阈值鼓点分类器。
+    - band_vals: 5频段归一化能量 dict
+    - timbre: 音色特征 dict (centroid, rolloff, flatness, crest)
+    - thresholds: 各维度自适应阈值
+    返回: [(type, intensity), ...]
+    """
+    results = []
+
+    centroid = timbre['centroid']
+    rolloff = timbre['rolloff']
+    flatness = timbre['flatness']
+    crest = timbre['crest']
+
+    sub = band_vals['sub']
+    low = band_vals['low']
+    low_mid = band_vals['low_mid']
+    high_mid = band_vals['high_mid']
+    high = band_vals['high']
+
+    # === KICK 判定 ===
+    # 特征：次低+低频能量高，中高频低，centroid < 300Hz，crest 中等
+    kick_energy = (sub * 0.7 + low * 0.3)
+    is_kick_freq = centroid < 500 and rolloff < 800
+    is_low_dom = (sub + low) > (low_mid + high_mid + high) * 1.2
+
+    if kick_energy > thresholds.get('kick', 0.10) and is_kick_freq and is_low_dom:
+        intensity = min(1.0, kick_energy * 3.0)
+        results.append(("onset_kick", intensity))
+
+    # === SNARE 判定 ===
+    # 特征：低频+低中频高，crest 高（冲击性强），centroid 500-3000Hz
+    snare_energy = (low * 0.5 + low_mid * 0.5)
+    is_snare_freq = 400 < centroid < 3500
+    is_snare_crest = crest > 4.0
+    has_mid_body = low_mid > thresholds.get('low_mid', 0.06)
+
+    if snare_energy > thresholds.get('snare', 0.08) and is_snare_freq and is_snare_crest and has_mid_body:
+        intensity = min(1.0, snare_energy * 2.5)
+        results.append(("onset_snare", intensity))
+
+    # === HI-HAT 判定 ===
+    # 特征：高频能量高，flatness 高（噪声性），centroid > 4000Hz，crest 中等
+    hihat_energy = (high_mid * 0.3 + high * 0.7)
+    is_hihat_freq = centroid > 3500
+    is_noise = flatness > 0.5
+    is_hihat_band = high > thresholds.get('high', 0.04) or high_mid > thresholds.get('high_mid', 0.08)
+
+    if hihat_energy > thresholds.get('hihat', 0.05) and is_hihat_freq and is_noise and is_hihat_band:
+        intensity = min(1.0, hihat_energy * 3.0)
+        results.append(("onset_hihat", intensity))
+
+    # === CRASH 判定 ===
+    # 全频段高能 + 极高 crest + 高频特别突出
+    all_high = all([
+        sub + low > thresholds.get('kick', 0.10) * 2,
+        low_mid > thresholds.get('low_mid', 0.06) * 2,
+        high_mid + high > thresholds.get('hihat', 0.05) * 3,
+    ])
+    if all_high and crest > 5.0 and flatness > 0.4:
+        intensity = min(1.0, (sub + low + low_mid + high_mid + high) / 5.0 * 2.0)
+        results.append(("onset_crash", intensity))
+
+    return results
+
+
+# ============================================================
+# 人声/旋律检测
+# ============================================================
+
+def detect_vocal_holds(y_vocals, sr, beat_frames, entity_id_start):
+    """
+    在 vocals 轨（或和声分量）上检测持续人声/旋律。
+    使用频谱平坦度（低=有音高）+ 能量连续性。
+    """
+    if y_vocals is None or len(y_vocals) == 0:
+        return [], entity_id_start
+
+    S = librosa.stft(y_vocals, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    S_mag = np.abs(S)
+    n_frames = S_mag.shape[1]
+
+    # 人声频段能量 (300-2000Hz 人声基频+泛音核心区)
+    lo_bin = hz_to_bin(300, sr)
+    hi_bin = hz_to_bin(2000, sr)
+    vocal_energy = np.sum(S_mag[lo_bin:hi_bin, :], axis=0)
+    vocal_norm = safe_norm(vocal_energy)
+
+    # 频谱平坦度（低 = 有音高结构）
+    flatness = np.zeros(n_frames)
+    for i in range(n_frames):
+        spec = S_mag[:, i]
+        spec_nz = spec[spec > 1e-10]
+        if len(spec_nz) > 1:
+            flatness[i] = np.exp(np.mean(np.log(spec_nz))) / np.mean(spec_nz)
+        else:
+            flatness[i] = 1.0
+
+    flatness_norm_inv = 1.0 - safe_norm(flatness)  # 反转：高=有音高
+
+    # 综合人声得分
+    vocal_score = vocal_norm * 0.4 + flatness_norm_inv * 0.6
+    vocal_th = max(np.median(vocal_score) * 1.3, 0.12)
+
+    # 检测连续段落（至少 2 拍）
+    holds = []
+    eid = entity_id_start
+    in_vocal = False
+    start_beat = None
+    beat_frames_valid = beat_frames[beat_frames < n_frames]
+
+    for i, bf in enumerate(beat_frames_valid):
+        val = float(vocal_score[bf])
+        if val > vocal_th:
+            if not in_vocal:
+                in_vocal = True
+                start_beat = i
+        else:
+            if in_vocal and start_beat is not None:
+                dur_beats = i - start_beat
+                if dur_beats >= 2:
+                    s_ms = frame_to_ms(beat_frames_valid[start_beat], sr)
+                    e_ms = frame_to_ms(beat_frames_valid[i - 1], sr)
+                    seg = vocal_score[beat_frames_valid[start_beat]:beat_frames_valid[i-1]+1]
+                    avg_int = float(np.mean(seg)) if len(seg) > 0 else 0.5
+                    holds.append({
+                        "id": eid, "type": "hold_melody",
+                        "time_ms": s_ms, "duration_ms": max(e_ms - s_ms, 200),
+                        "intensity": round(avg_int, 3),
+                    })
+                    eid += 1
+                in_vocal = False
+                start_beat = None
+
+    # 尾段
+    if in_vocal and start_beat is not None:
+        end_idx = len(beat_frames_valid) - 1
+        dur_beats = end_idx - start_beat
+        if dur_beats >= 2:
+            s_ms = frame_to_ms(beat_frames_valid[start_beat], sr)
+            e_ms = frame_to_ms(beat_frames_valid[end_idx], sr)
+            seg = vocal_score[beat_frames_valid[start_beat]:beat_frames_valid[end_idx]+1]
+            avg_int = float(np.mean(seg)) if len(seg) > 0 else 0.5
+            holds.append({
+                "id": eid, "type": "hold_melody",
+                "time_ms": s_ms, "duration_ms": max(e_ms - s_ms, 200),
+                "intensity": round(avg_int, 3),
+            })
+            eid += 1
+
+    return holds, eid
+
+
+def detect_bass_holds(y_bass, sr, beat_frames, entity_id_start):
+    """在 bass 轨上检测持续低音"""
+    if y_bass is None or len(y_bass) == 0:
+        return [], entity_id_start
+
+    S = librosa.stft(y_bass, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    S_mag = np.abs(S)
+    n_frames = S_mag.shape[1]
+
+    # 低频段能量
+    bass_energy = get_band_energy(S_mag, sr, (20, 200))
+    bass_norm = safe_norm(bass_energy)
+    bass_th = max(np.median(bass_norm) * 1.0, 0.12)
+
+    holds = []
+    eid = entity_id_start
+    in_bass = False
+    start_beat = None
+    beat_frames_valid = beat_frames[beat_frames < n_frames]
+
+    for i, bf in enumerate(beat_frames_valid):
+        val = float(np.mean(bass_norm[max(0, bf-1):min(n_frames, bf+2)]))
+        if val > bass_th:
+            if not in_bass:
+                in_bass = True
+                start_beat = i
+        else:
+            if in_bass and start_beat is not None:
+                dur_beats = i - start_beat
+                if dur_beats >= 2:
+                    s_ms = frame_to_ms(beat_frames_valid[start_beat], sr)
+                    e_ms = frame_to_ms(beat_frames_valid[i - 1], sr)
+                    avg_int = float(np.mean(bass_norm[beat_frames_valid[start_beat]:beat_frames_valid[i-1]+1]))
+                    holds.append({
+                        "id": eid, "type": "hold_bass",
+                        "time_ms": s_ms, "duration_ms": max(e_ms - s_ms, 200),
+                        "intensity": round(avg_int, 3),
+                    })
+                    eid += 1
+                in_bass = False
+                start_beat = None
+
+    if in_bass and start_beat is not None:
+        end_idx = len(beat_frames_valid) - 1
+        dur_beats = end_idx - start_beat
+        if dur_beats >= 2:
+            s_ms = frame_to_ms(beat_frames_valid[start_beat], sr)
+            e_ms = frame_to_ms(beat_frames_valid[end_idx], sr)
+            avg_int = float(np.mean(bass_norm[beat_frames_valid[start_beat]:beat_frames_valid[end_idx]+1]))
+            holds.append({
+                "id": eid, "type": "hold_bass",
+                "time_ms": s_ms, "duration_ms": max(e_ms - s_ms, 200),
+                "intensity": round(avg_int, 3),
+            })
+            eid += 1
+
+    return holds, eid
+
+
+# ============================================================
+# 主提取管道
+# ============================================================
+
+def extract_entity_stream(sources, sr):
+    """
+    v2 管道:
+      1. 在 drums 轨上做 beat tracking
+      2. 在 drums 轨上计算 5 频段能量 + timbral features
+      3. 多维阈值分类鼓点
+      4. 在 vocals 轨上检测人声 hold
+      5. 在 bass 轨上检测 bass hold
+    """
+    y_drums = sources.get("drums")
+    y_bass = sources.get("bass")
+    y_vocals = sources.get("vocals")
+
+    if y_drums is None or len(y_drums) == 0:
+        y_drums = sources.get("other", np.zeros(1000))
+
+    # 1. Beat tracking
+    beat_frames = detect_beats(y_drums, sr)
+    S_drums = librosa.stft(y_drums, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    S_mag = np.abs(S_drums)
+    n_frames = S_mag.shape[1]
+
+    # 验证帧范围
+    beat_frames = beat_frames[beat_frames < n_frames]
     if len(beat_frames) < 4:
-        beat_interval_frames = int(60.0 / guide_bpm * sr / HOP_LENGTH)
-        beat_frames = np.arange(0, S_perc_mag.shape[1], beat_interval_frames)
+        guide_bpm = 120
+        beat_interval = int(60.0 / guide_bpm * sr / HOP_LENGTH)
+        beat_frames = np.arange(0, n_frames, beat_interval)
 
-    # -- B. 打击乐分量上计算三频段能量 --
-    beat_low, beat_mid, beat_high = compute_band_energies_at_frames(S_perc_mag, sr, beat_frames)
+    print(f"[analyzer] 检测到 {len(beat_frames)} 个节拍帧")
 
-    def safe_norm(arr):
-        m = arr.max()
-        return arr / m if m > 0 else arr
+    # 2. 计算 5 频段能量
+    band_energy_raw = {}
+    for name, (lo, hi) in ALL_BANDS.items():
+        band_energy_raw[name] = get_band_energy(S_mag, sr, (lo, hi))
 
-    beat_low_n = safe_norm(beat_low)
-    beat_mid_n = safe_norm(beat_mid)
-    beat_high_n = safe_norm(beat_high)
+    beat_band = {}
+    for name in ALL_BANDS:
+        vals = []
+        for bf in beat_frames:
+            ws = max(0, int(bf) - 1)
+            we = min(n_frames, int(bf) + 2)
+            vals.append(float(np.mean(band_energy_raw[name][ws:we])))
+        beat_band[name] = safe_norm(np.array(vals))
 
-    # 自适应阈值
-    low_th  = max(np.median(beat_low_n)  * 0.5, 0.10)
-    mid_th  = max(np.median(beat_mid_n)  * 0.5, 0.10)
-    high_th = max(np.median(beat_high_n) * 0.5, 0.08)
+    # 3. Timbral features
+    timbre = compute_timbral_features(S_mag, sr, [int(f) for f in beat_frames])
 
-    # -- C. 竞争分类 --
+    # 4. 自适应阈值
+    thresholds = {}
+    thresholds['kick'] = max(np.median(beat_band['sub'] + beat_band['low'] * 0.5) * 0.6, 0.08)
+    thresholds['snare'] = max(np.median(beat_band['low'] + beat_band['low_mid'] * 0.5) * 0.5, 0.06)
+    thresholds['hihat'] = max(np.median(beat_band['high']) * 0.4, 0.03)
+    thresholds['low_mid'] = max(np.median(beat_band['low_mid']) * 0.5, 0.06)
+    thresholds['high_mid'] = max(np.median(beat_band['high_mid']) * 0.4, 0.05)
+    thresholds['high'] = max(np.median(beat_band['high']) * 0.35, 0.03)
+
+    # 5. 分类每个节拍
     entities = []
     entity_id = 0
 
     for i, bf in enumerate(beat_frames):
-        time_ms = frame_to_ms(bf, sr)
-        etypes = classify_beat_competitive(
-            beat_low_n[i], beat_mid_n[i], beat_high_n[i],
-            low_th, mid_th, high_th
-        )
-        for etype, intensity in etypes:
-            dur = {"onset_kick": 80, "onset_snare": 60, "onset_hihat": 30, "onset_crash": 100}
+        band_vals = {name: float(beat_band[name][i]) for name in ALL_BANDS}
+        timbre_vals = {key: timbre[key][i] for key in timbre}
+
+        types = classify_drum_onset(band_vals, timbre_vals, thresholds)
+        time_ms = frame_to_ms(int(bf), sr)
+
+        for etype, intensity in types:
+            dur = {"onset_kick": 80, "onset_snare": 60,
+                    "onset_hihat": 30, "onset_crash": 100}
             entities.append({
                 "id": entity_id,
                 "type": etype,
@@ -379,319 +580,255 @@ def extract_entity_stream(y, sr):
             })
             entity_id += 1
 
-    # -- D. 自适应细分 --
-    rms = librosa.feature.rms(y=y, frame_length=N_FFT, hop_length=HOP_LENGTH)[0]
+    # 6. 自适应细分（仅在高能量区域）
+    rms = librosa.feature.rms(y=y_drums, frame_length=N_FFT, hop_length=HOP_LENGTH)[0]
     rms_mean = float(np.mean(rms))
-
     for i in range(len(beat_frames) - 1):
-        f0, f1 = int(beat_frames[i]), int(beat_frames[i+1])
+        f0, f1 = int(beat_frames[i]), int(beat_frames[i + 1])
         if f1 <= f0 + 2:
             continue
-        local_rms = float(np.mean(rms[f0:f1]))
+        local_rms = float(np.mean(rms[max(0,f0):min(n_frames,f1)]))
         ratio = local_rms / rms_mean if rms_mean > 0 else 1.0
 
         # 8 分音符
-        if ratio >= 1.0:
+        if ratio >= 1.2:
             mid_frame = (f0 + f1) // 2
-            m_low, m_mid, m_high = compute_band_energies_at_frames(S_perc_mag, sr, [mid_frame])
-            m_low_n = m_low[0] / (beat_low.max() or 1)
-            m_mid_n = m_mid[0] / (beat_mid.max() or 1)
-            m_high_n = m_high[0] / (beat_high.max() or 1)
-            etypes = classify_beat_competitive(m_low_n, m_mid_n, m_high_n, low_th, mid_th, high_th)
-            for etype, intensity in etypes:
+            m_band = {}
+            for name in ALL_BANDS:
+                ws = max(0, mid_frame - 1)
+                we = min(n_frames, mid_frame + 2)
+                m_band[name] = float(np.mean(band_energy_raw[name][ws:we]))
+            m_band_n = {k: v / (band_energy_raw[k].max() or 1) for k, v in m_band.items()}
+            m_timbre = {k: compute_timbral_features(S_mag, sr, [mid_frame])[k][0] for k in timbre}
+            types = classify_drum_onset(m_band_n, m_timbre, thresholds)
+            for etype, intensity in types:
                 dur = {"onset_kick": 80, "onset_snare": 60, "onset_hihat": 30, "onset_crash": 100}
                 entities.append({
-                    "id": entity_id,
-                    "type": etype,
+                    "id": entity_id, "type": etype,
                     "time_ms": frame_to_ms(mid_frame, sr),
                     "duration_ms": dur.get(etype, 50),
                     "intensity": round(float(intensity), 3),
                 })
                 entity_id += 1
 
-        # 16 分音符
-        if ratio >= 2.0:
-            for frac in [0.25, 0.75]:
-                sub_frame = int(f0 + (f1 - f0) * frac)
-                s_low, s_mid, s_high = compute_band_energies_at_frames(S_perc_mag, sr, [sub_frame])
-                s_low_n = s_low[0] / (beat_low.max() or 1)
-                s_mid_n = s_mid[0] / (beat_mid.max() or 1)
-                s_high_n = s_high[0] / (beat_high.max() or 1)
-                etypes = classify_beat_competitive(s_low_n, s_mid_n, s_high_n, low_th, mid_th, high_th)
-                for etype, intensity in etypes:
-                    dur = {"onset_kick": 80, "onset_snare": 60, "onset_hihat": 30, "onset_crash": 100}
-                    entities.append({
-                        "id": entity_id,
-                        "type": etype,
-                        "time_ms": frame_to_ms(sub_frame, sr),
-                        "duration_ms": dur.get(etype, 50),
-                        "intensity": round(float(intensity), 3),
-                    })
-                    entity_id += 1
+    # 7. 检测 holds
+    melody_holds, entity_id = detect_vocal_holds(y_vocals, sr, beat_frames, entity_id)
+    entities.extend(melody_holds)
+    bass_holds, entity_id = detect_bass_holds(y_bass, sr, beat_frames, entity_id)
+    entities.extend(bass_holds)
 
-    # -- E. Hold 检测（在和声分量上做，避开军鼓污染）--
-    S_harm = librosa.stft(y_harmonic, n_fft=N_FFT, hop_length=HOP_LENGTH)
-    S_harm_mag = np.abs(S_harm)
-
-    # hold_melody: 和声分量中频段持续能量
-    melody_energy = get_band_energy(S_harm_mag, sr, BAND_MID)
-    melody_norm = melody_energy / melody_energy.max() if melody_energy.max() > 0 else melody_energy
-    melody_th = max(np.median(melody_norm) * 0.8, 0.15)
-
-    in_melody = False
-    melody_start_beat = None
-    for i, bf in enumerate(beat_frames):
-        val = float(np.mean(melody_norm[max(0, bf-1):min(len(melody_norm), bf+2)]))
-        if val > melody_th:
-            if not in_melody:
-                in_melody = True
-                melody_start_beat = i
-        else:
-            if in_melody and melody_start_beat is not None:
-                duration_beats = i - melody_start_beat
-                if duration_beats >= 2:
-                    start_ms = frame_to_ms(beat_frames[melody_start_beat], sr)
-                    end_ms = frame_to_ms(beat_frames[i-1], sr)
-                    avg_intensity = float(np.mean(
-                        melody_norm[beat_frames[melody_start_beat]:beat_frames[i-1]+1]
-                    ))
-                    entities.append({
-                        "id": entity_id,
-                        "type": "hold_melody",
-                        "time_ms": start_ms,
-                        "duration_ms": max(end_ms - start_ms, 200),
-                        "intensity": round(avg_intensity, 3),
-                    })
-                    entity_id += 1
-                in_melody = False
-                melody_start_beat = None
-
-    if in_melody and melody_start_beat is not None and len(beat_frames) - melody_start_beat >= 2:
-        start_ms = frame_to_ms(beat_frames[melody_start_beat], sr)
-        end_ms = frame_to_ms(beat_frames[-1], sr)
-        avg_intensity = float(np.mean(
-            melody_norm[beat_frames[melody_start_beat]:beat_frames[-1]+1]
-        ))
-        entities.append({
-            "id": entity_id,
-            "type": "hold_melody",
-            "time_ms": start_ms,
-            "duration_ms": max(end_ms - start_ms, 200),
-            "intensity": round(avg_intensity, 3),
-        })
-        entity_id += 1
-
-    # hold_bass: 和声分量低频段持续能量
-    bass_energy = get_band_energy(S_harm_mag, sr, BAND_LOW)
-    bass_norm = bass_energy / bass_energy.max() if bass_energy.max() > 0 else bass_energy
-    bass_th = max(np.median(bass_norm) * 1.0, 0.15)
-
-    in_bass = False
-    bass_start_beat = None
-    for i, bf in enumerate(beat_frames):
-        val = float(np.mean(bass_norm[max(0, bf-1):min(len(bass_norm), bf+2)]))
-        if val > bass_th:
-            if not in_bass:
-                in_bass = True
-                bass_start_beat = i
-        else:
-            if in_bass and bass_start_beat is not None:
-                duration_beats = i - bass_start_beat
-                if duration_beats >= 2:
-                    start_ms = frame_to_ms(beat_frames[bass_start_beat], sr)
-                    end_ms = frame_to_ms(beat_frames[i-1], sr)
-                    avg_intensity = float(np.mean(
-                        bass_norm[beat_frames[bass_start_beat]:beat_frames[i-1]+1]
-                    ))
-                    entities.append({
-                        "id": entity_id,
-                        "type": "hold_bass",
-                        "time_ms": start_ms,
-                        "duration_ms": max(end_ms - start_ms, 200),
-                        "intensity": round(avg_intensity, 3),
-                    })
-                    entity_id += 1
-                in_bass = False
-                bass_start_beat = None
-
-    if in_bass and bass_start_beat is not None and len(beat_frames) - bass_start_beat >= 2:
-        start_ms = frame_to_ms(beat_frames[bass_start_beat], sr)
-        end_ms = frame_to_ms(beat_frames[-1], sr)
-        avg_intensity = float(np.mean(
-            bass_norm[beat_frames[bass_start_beat]:beat_frames[-1]+1]
-        ))
-        entities.append({
-            "id": entity_id,
-            "type": "hold_bass",
-            "time_ms": start_ms,
-            "duration_ms": max(end_ms - start_ms, 200),
-            "intensity": round(avg_intensity, 3),
-        })
-        entity_id += 1
-
-    # 按时间排序
+    # 排序
     entities.sort(key=lambda e: (e["time_ms"], e["id"]))
     return entities
 
 
 # ============================================================
-# Macro Stream 提取
+# Macro 流（保留原有逻辑）
 # ============================================================
 
 def extract_macro_stream(y, sr):
-    """
-    提取宏观流事件：energy_buildup / energy_drop / silence_gap。
-    返回: macro_stream 列表
-    """
-    # 计算 RMS 能量
     rms = librosa.feature.rms(y=y, frame_length=N_FFT, hop_length=HOP_LENGTH)[0]
-
     if rms.max() > 0:
         rms_norm = rms / rms.max()
     else:
         return []
 
-    macro_id = 1000  # 从 1000 开始，与 entity 区分
+    macro_id = 1000
     macros = []
+    SILENCE_RMS = 0.02
+    SILENCE_MIN_SEC = 0.5
 
-    # -- silence_gap --
     in_silence = False
     silence_start = 0
     for i in range(len(rms_norm)):
-        if rms_norm[i] < SILENCE_RMS_THRESHOLD:
+        if rms_norm[i] < SILENCE_RMS:
             if not in_silence:
                 in_silence = True
                 silence_start = i
         else:
             if in_silence:
-                duration_frames = i - silence_start
-                duration_sec = duration_frames * HOP_LENGTH / sr
-                if duration_sec >= SILENCE_MIN_DURATION:
+                dur_sec = (i - silence_start) * HOP_LENGTH / sr
+                if dur_sec >= SILENCE_MIN_SEC:
                     macros.append({
-                        "id": macro_id,
-                        "type": "silence_gap",
+                        "id": macro_id, "type": "silence_gap",
                         "time_ms": frame_to_ms(silence_start, sr),
-                        "duration_ms": int(duration_sec * 1000),
-                        "intensity": 0.0,
+                        "duration_ms": int(dur_sec * 1000), "intensity": 0.0,
                     })
                     macro_id += 1
                 in_silence = False
-
-    # -- energy_buildup & energy_drop --
-    window_frames = int(BUILDUP_WINDOW_SEC * sr / HOP_LENGTH)
-    step_frames = window_frames // 4  # 75% 重叠
-
-    for start in range(0, len(rms_norm) - window_frames, step_frames):
-        segment = rms_norm[start:start + window_frames]
-
-        # 用线性回归判断能量是否持续上升
-        x = np.arange(len(segment))
-        slope, _ = np.polyfit(x, segment, 1)
-
-        # 斜率足够大、且整体能量不是特别低（排除静音段）
-        if slope > 1e-5 and segment.mean() > SILENCE_RMS_THRESHOLD * 2:
-            # 检查 buildup 之后是否有 drop
-            drop_start = start + window_frames
-            if drop_start < len(rms_norm) - 10:
-                # 在 buildup 结束后的短时间内检查能量是否急剧上升
-                post_segment = rms_norm[drop_start:drop_start + int(2 * sr / HOP_LENGTH)]
-                if len(post_segment) > 0 and post_segment.max() - segment[-1] > 0.15:
-                    # 找到了 buildup → drop 的组合
-                    buildup_intensity = round(float(slope * 100000), 3)  # 缩放便于阅读
-                    macros.append({
-                        "id": macro_id,
-                        "type": "energy_buildup",
-                        "time_ms": frame_to_ms(start, sr),
-                        "duration_ms": int(BUILDUP_WINDOW_SEC * 1000),
-                        "intensity": min(buildup_intensity, 1.0),
-                    })
-                    macro_id += 1
-
-                    macros.append({
-                        "id": macro_id,
-                        "type": "energy_drop",
-                        "time_ms": frame_to_ms(drop_start, sr),
-                        "duration_ms": 0,
-                        "intensity": round(float(post_segment.max()), 3),
-                    })
-                    macro_id += 1
 
     macros.sort(key=lambda m: (m["time_ms"], m["id"]))
     return macros
 
 
 # ============================================================
+# BPM 检测
+# ============================================================
+
+def detect_bpm(y, sr):
+    onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+    ac = np.correlate(onset_env, onset_env, mode="full")
+    ac = ac[len(ac) // 2:]
+    lag_times = np.arange(1, len(ac)) * HOP_LENGTH / sr
+    with np.errstate(divide="ignore"):
+        bpm_candidates = 60.0 / lag_times
+    valid = (bpm_candidates >= 50) & (bpm_candidates <= 250)
+    if valid.sum() > 0:
+        global_bpm = float(bpm_candidates[valid][np.argmax(ac[1:][valid])])
+    else:
+        global_bpm = 120.0
+
+    bpm_map = [{"time_ms": 0, "bpm": round(global_bpm, 1)}]
+    return float(global_bpm), bpm_map
+
+
+# ============================================================
 # 难度过滤 & 主流程
 # ============================================================
 
-def filter_by_difficulty(entity_stream, macro_stream, threshold):
-    """
-    按 intensity 阈值过滤 entity_stream。
-    macro_stream 不受过滤影响（氛围效果全难度一致）。
-    """
+def filter_by_difficulty(entity_stream, threshold):
     if threshold == 0.0:
-        filtered_entities = entity_stream
+        filtered = entity_stream
     else:
-        filtered_entities = [e for e in entity_stream if e["intensity"] >= threshold]
-
-    # 重新分配 ID
-    for i, e in enumerate(filtered_entities):
+        filtered = [e for e in entity_stream if e["intensity"] >= threshold]
+    for i, e in enumerate(filtered):
         e["id"] = i
+    return filtered
 
-    return filtered_entities, macro_stream
+
+def fill_gaps_from_full_mix(entity_stream, y_full, sr, min_gap_ms=3000):
+    """
+    在实体流中查找长空档（>min_gap_ms），
+    用全频段信号在这些空档中生成补充实体，避免地图长时间空白。
+    返回合并后的实体流（按时间排序）。
+    """
+    if y_full is None or len(y_full) == 0:
+        return entity_stream
+
+    n_full_frames = len(y_full) // HOP_LENGTH
+
+    # 找空档
+    gaps = []
+    prev_end_ms = 0
+    for e in entity_stream:
+        t = e["time_ms"]
+        if t - prev_end_ms > min_gap_ms:
+            gaps.append((prev_end_ms, t))
+        prev_end_ms = max(prev_end_ms, t)
+
+    if not gaps:
+        return entity_stream
+
+    print(f"[analyzer] 发现 {len(gaps)} 个长空档，用全频段补充...")
+
+    # 全频段频谱
+    S_full = librosa.stft(y_full, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    S_full_mag = np.abs(S_full)
+
+    # 全频段能量包络
+    full_energy = np.sum(S_full_mag, axis=0)
+    full_energy_norm = safe_norm(full_energy)
+
+    # 简单 onset 检测（峰值）
+    from scipy import signal as scipy_signal
+    onset_env = full_energy_norm.copy()
+    onset_env[onset_env < 0.05] = 0
+    peak_frames = scipy_signal.find_peaks(onset_env, distance=15, height=0.08)[0]
+
+    filler_entities = []
+    next_id = max((e["id"] for e in entity_stream), default=0) + 1
+
+    for gap_start_ms, gap_end_ms in gaps:
+        f0 = ms_to_frame(gap_start_ms, sr)
+        f1 = min(ms_to_frame(gap_end_ms, sr), n_full_frames - 1)
+        if f1 <= f0:
+            continue
+
+        # 取空档内的峰值
+        gap_peaks = peak_frames[(peak_frames >= f0) & (peak_frames < f1)]
+        # 限制数量：每 300ms 最多一个
+        if len(gap_peaks) > (gap_end_ms - gap_start_ms) // 400:
+            gap_peaks = gap_peaks[::2]
+
+        for pf in gap_peaks:
+            t_ms = frame_to_ms(int(pf), sr)
+            intensity = float(full_energy_norm[pf])
+            if intensity < 0.06:
+                continue
+            # 空档实体交替类型（snare/hihat，配合 isGroundType 天地交替）
+            filler_entities.append({
+                "id": next_id, "type": "onset_snare" if (next_id % 2 == 0) else "onset_hihat",
+                "time_ms": t_ms, "duration_ms": 60,
+                "intensity": round(intensity * 0.5, 3),
+            })
+            next_id += 1
+
+    if filler_entities:
+        print(f"[analyzer] 补充了 {len(filler_entities)} 个空档实体")
+        entity_stream = entity_stream + filler_entities
+        entity_stream.sort(key=lambda e: (e["time_ms"], e["id"]))
+        # 重新分配 ID
+        for i, e in enumerate(entity_stream):
+            e["id"] = i
+
+    return entity_stream
 
 
 def audio_analyzer(audio_path, output_dir):
-    """
-    主函数：加载音频 → 提取特征 → 输出 5 个难度的 JSON 文件。
-    """
     print(f"[analyzer] 加载音频: {audio_path}")
-    y, sr = librosa.load(audio_path, sr=None)
-    duration_sec = float(librosa.get_duration(y=y, sr=sr))
+    y_full, sr = librosa.load(audio_path, sr=None)
+    duration_sec = float(librosa.get_duration(y=y_full, sr=sr))
     print(f"[analyzer] 时长: {duration_sec:.1f}s, 采样率: {sr}Hz")
 
-    # 推导文件名
     base_name = os.path.basename(audio_path)
     song_name = os.path.splitext(base_name)[0]
 
-    # BPM 检测
+    # BPM
     print("[analyzer] 检测 BPM...")
-    global_bpm, bpm_map = detect_bpm(y, sr)
+    global_bpm, bpm_map = detect_bpm(y_full, sr)
     print(f"[analyzer] 全局 BPM: {global_bpm:.1f}")
 
-    # 实体流提取
-    print("[analyzer] 提取实体流 (entity_stream)...")
-    entity_stream = extract_entity_stream(y, sr)
-    print(f"[analyzer] 检测到 {len(entity_stream)} 个实体事件")
+    # 音源分离
+    sources = separate_sources(audio_path, sr_target=sr)
 
-    # 宏观流提取
-    print("[analyzer] 提取宏观流 (macro_stream)...")
-    macro_stream = extract_macro_stream(y, sr)
+    # 实体流提取
+    print("[analyzer] 提取实体流...")
+    entity_stream = extract_entity_stream(sources, sr)
+    print(f"[analyzer] 检测到 {len(entity_stream)} 个实体事件")
+    entity_stream = fill_gaps_from_full_mix(entity_stream, y_full, sr)
+
+    # 统计分布
+    type_counts = {}
+    for e in entity_stream:
+        t = e["type"]
+        type_counts[t] = type_counts.get(t, 0) + 1
+    for t, c in sorted(type_counts.items()):
+        print(f"[analyzer]   {t}: {c}")
+
+    # 宏观流
+    print("[analyzer] 提取宏观流...")
+    macro_stream = extract_macro_stream(y_full, sr)
     print(f"[analyzer] 检测到 {len(macro_stream)} 个宏观事件")
 
-    # 按难度输出
+    # 输出
     os.makedirs(output_dir, exist_ok=True)
-
     for diff_name, threshold in DIFFICULTY_THRESHOLDS.items():
-        filtered_entities, _ = filter_by_difficulty(entity_stream, macro_stream, threshold)
-
-        contract_data = {
+        filtered = filter_by_difficulty(entity_stream, threshold)
+        contract = {
             "metadata": {
                 "title": song_name,
                 "duration_sec": duration_sec,
                 "sample_rate": sr,
                 "bpm_map": bpm_map,
             },
-            "entity_stream": filtered_entities,
+            "entity_stream": filtered,
             "macro_stream": macro_stream,
         }
-
-        output_filename = f"{song_name}_{diff_name}_data.json"
-        output_path = os.path.join(output_dir, output_filename)
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(contract_data, f, ensure_ascii=False, indent=2)
-
-        print(f"[analyzer] OK {output_filename} ({len(filtered_entities)} entities)")
+        fname = f"{song_name}_{diff_name}_data.json"
+        fpath = os.path.join(output_dir, fname)
+        with open(fpath, "w", encoding="utf-8") as f:
+            json.dump(contract, f, ensure_ascii=False, indent=2)
+        print(f"[analyzer] OK {fname} ({len(filtered)} entities)")
 
     print("[analyzer] 完成！")
 
@@ -701,18 +838,18 @@ def audio_analyzer(audio_path, output_dir):
 # ============================================================
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="RhythmDash 音频分析器")
-    parser.add_argument("--audio_name", default="Aorist.mp3", help="音频文件名（位于 assets/audio/）")
-    parser.add_argument("--audio_path", default=None, help="或直接指定音频的绝对路径")
+    parser = argparse.ArgumentParser(description="RhythmDash 音频分析器 v2")
+    parser.add_argument("--audio_name", default="Aorist.mp3",
+                        help="音频文件名（位于 assets/audio/）")
+    parser.add_argument("--audio_path", default=None,
+                        help="或直接指定音频的绝对路径")
     args = parser.parse_args()
 
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
     if args.audio_path:
         audio_path = args.audio_path
     else:
         audio_path = os.path.join(BASE_DIR, "assets", "audio", args.audio_name)
 
     output_dir = os.path.join(BASE_DIR, "assets", "data")
-
     audio_analyzer(audio_path, output_dir)

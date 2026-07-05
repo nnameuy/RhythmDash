@@ -2,6 +2,16 @@
 #include "Player.h"
 #include "GameScene.h"
 #include "PauseOverlay.h"
+#include "PixelArt.h"
+#include "MenuParticles.h"
+#include "ChartGenerator.h"
+#include "ImportProgressDialog.h"
+#include "ResultScreen.h"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QFile>
+#include <QDateTime>
+#include <QCoreApplication>
 
 #include <QGraphicsView>
 #include <QGraphicsRectItem>
@@ -9,8 +19,21 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QScrollArea>
+#include <QPainter>
+#include <QIcon>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QEvent>
 
-/* �������� */
+/* 页面切换动画 */
 #include <QPropertyAnimation>
 #include <QGraphicsOpacityEffect>
 
@@ -24,60 +47,68 @@ MainWindow::~MainWindow() {}
 
 QWidget* MainWindow::createMainMenu() {
 	QWidget* page = new QWidget();
-	page->setStyleSheet("background-color: #1a1a2e;");
+	page->setStyleSheet(
+		"background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+		" stop:0 #080820, stop:0.6 #101035, stop:1 #151540);"
+	);
 
-	/* ������ */
+	/* 标题区 */
 	QVBoxLayout* layout = new QVBoxLayout(page);
 	layout->setContentsMargins(0, 0, 0, 0);
 
-	/* ���� */
+	layout->addStretch(1);
+
+	/* 标题 */
 	QLabel* title = new QLabel("RhythmDash");
 	title->setAlignment(Qt::AlignCenter);
 	title->setStyleSheet(
-		"font-size: 64px;"
+		"font-size: 32px;"
+		"font-family: \"Press Start 2P\";"
 		"font-weight: bold;"
 		"color: #FF6B35;"
 	);
 	layout->addWidget(title);
 
-	/* ��ť���� */
+	/* 按钮区域 */
 	QVBoxLayout* btnlayout = new QVBoxLayout;
 	btnlayout->setAlignment(Qt::AlignCenter);
 	btnlayout->setSpacing(20);
 	auto makeButton = [](const QString& text, const QString& color) {
 		QPushButton* btn = new QPushButton(text);
-		btn->setFixedSize(280, 60);
+		btn->setFixedSize(320, 64);
 		btn->setCursor(Qt::PointingHandCursor);
 		btn->setStyleSheet(QString(
 			"QPushButton {"
 			"	background-color: %1;"
 			"	color: white;"
-			"	font-size: 22px;"
-			"	font-weight: bold;"
-			"	border: none;"
-			"	border-radius: 10px;"
+			"	font-size: 14px;"
+			"	font-family: \"Press Start 2P\";"
+			"	border: 3px solid %2;"
+			"	border-radius: 0px;"
+			"	padding: 10px 20px;"
 			"}"
 			"QPushButton:hover {"
-			"	background-color: %1;"
-			"	opacity: 0.85;"
+			"	background-color: %2;"
 			"}"
 			"QPushButton:pressed {"
-			" background-color: %1;"
-			" opacity: 0.7;"
+			"	background-color: %1;"
+			"	border-color: white;"
+			"	padding-top: 13px;"
+			"	padding-bottom: 7px;"
 			"}"
-		).arg(color));
+		).arg(color, QColor(color).darker(130).name()));
 		return btn;
 	};
-	QPushButton* startBtn = makeButton("��ʼ��Ϸ", "#FF6B35");
-	QPushButton* diffBtn = makeButton("�Ѷ�ѡ��", "#00B4D8");
-	QPushButton* quitBtn = makeButton("�˳���Ϸ", "#444466");
+	QPushButton* startBtn = makeButton("开始游戏", "#FF6B35");
+	QPushButton* diffBtn = makeButton("难度选择", "#00B4D8");
+	QPushButton* quitBtn = makeButton("退出游戏", "#444466");
 	btnlayout->addWidget(startBtn, 0, Qt::AlignCenter);
 	btnlayout->addWidget(diffBtn, 0, Qt::AlignCenter);
 	btnlayout->addWidget(quitBtn, 0, Qt::AlignCenter);
 	layout->addLayout(btnlayout);
-	layout->addStretch(2);
+	layout->addStretch(1);
 
-	/* ���Ӱ�ť�� signal �� slot */
+	/* 添加按钮的 signal 与 slot */
 	connect(startBtn, &QPushButton::clicked, m_stack, [this]() {
 		switchPage(1);
 	});
@@ -88,125 +119,450 @@ QWidget* MainWindow::createMainMenu() {
 		QApplication::quit();
 	});
 
-	/* version��ǩ���ȷ�һ����˵(? */
+	/* 版本号（右下角） */
 	QLabel* version = new QLabel("v0.1.0");
-	version->setAlignment(Qt::AlignCenter);
-	version->setStyleSheet("color: #555577; font-size: 14px; padding-bottom: 20px;");
+	version->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+	version->setStyleSheet("color: #444466; font-size: 9px; font-family: \"Press Start 2P\"; padding-right: 16px; padding-bottom: 12px;");
 	layout->addWidget(version);
+
+	/* 像素粒子特效覆盖层 */
+	MenuParticleOverlay* particles = new MenuParticleOverlay(page);
+	particles->start();
+
 	return page;
 }
 
-QWidget* MainWindow::createDiffMenu() {
+// 歌曲信息结构
+struct SongInfo {
+	QString title;
+	QString audioFile;
+	double durationSec;
+	double bpm;
+};
+
+// 难度图标配置
+struct DiffIcon {
+	QString name;
+	QString jsonFile;
+	QColor color;
+	int starCount;
+	bool hasSkull;
+};
+
+// 歌曲条目（包含所有难度）
+struct MainWindow::SongEntry {
+	QString baseName;      // "Aorist"
+	QString title;
+	double durationSec;
+	double bpm;
+	QString audioFile;     // 音频文件名（如 "Aorist.mp3"）
+	QVector<DiffIcon> difficulties;
+};
+
+// 从 JSON 文件读取歌曲元数据
+static SongInfo loadSongMeta(const QString& jsonPath) {
+	SongInfo info;
+	QFile file(jsonPath);
+	if (file.open(QIODevice::ReadOnly)) {
+		QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+		QJsonObject meta = doc.object()["metadata"].toObject();
+		info.title = meta["title"].toString();
+		info.durationSec = meta["duration_sec"].toDouble();
+		QJsonArray bpmMap = meta["bpm_map"].toArray();
+		info.bpm = bpmMap.isEmpty() ? 0 : bpmMap[0].toObject()["bpm"].toDouble();
+		file.close();
+	}
+	return info;
+}
+
+// 扫描 assets/data/ 下所有可用歌曲
+QVector<MainWindow::SongEntry> MainWindow::scanSongs(const QString& dataDir) {
+	QVector<SongEntry> results;
+	QDir dir(dataDir);
+	QStringList files = dir.entryList({"*_BASIC_data.json"}, QDir::Files, QDir::Name);
+
+	for (const QString& basicFile : files) {
+		// 从文件名提取基础名: "Aorist_BASIC_data.json" -> "Aorist"
+		QString baseName = basicFile;
+		baseName.replace("_BASIC_data.json", "");
+
+		SongEntry entry;
+		entry.baseName = baseName;
+
+		// 读取元数据
+		SongInfo info = loadSongMeta(dataDir + "/" + basicFile);
+		if (info.title.isEmpty()) {
+			info.title = baseName;  // 没有元数据则使用文件名
+		}
+		entry.title = info.title;
+		entry.durationSec = info.durationSec;
+		entry.bpm = info.bpm;
+
+		// 查找音频文件
+		QString audioFile = baseName + ".mp3";
+		if (QFile::exists(dataDir + "/../audio/" + audioFile)) {
+			entry.audioFile = audioFile;
+		}
+
+		// 扫描 5 个难度
+		static const QStringList diffNames = {"BASIC", "ADVANCED", "EXPERT", "MASTER", "REMASTER"};
+		static const QVector<QColor> diffColors = {
+			QColor("#00B4D8"), QColor("#FFD166"), QColor("#FF6B35"),
+			QColor("#FF4444"), QColor("#FF00FF")
+		};
+		static const QVector<int> diffStars = {1, 2, 3, 4, 5};
+		static const QVector<bool> diffSkull = {false, false, false, true, true};
+
+		for (int i = 0; i < diffNames.size(); i++) {
+			QString jsonFile = baseName + "_" + diffNames[i] + "_data.json";
+			if (QFile::exists(dataDir + "/" + jsonFile)) {
+				DiffIcon d;
+				d.name = diffNames[i];
+				d.jsonFile = jsonFile;
+				d.color = diffColors[i];
+				d.starCount = diffStars[i];
+				d.hasSkull = diffSkull[i];
+				entry.difficulties.append(d);
+			}
+		}
+
+		results.append(entry);
+	}
+	return results;
+}
+
+QWidget* MainWindow::createSongMenu() {
 	QWidget* page = new QWidget();
-	page->setStyleSheet("background-color: #1f1e33;");
+	page->setStyleSheet(
+		"background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+		" stop:0 #0d0d28, stop:0.5 #18183a, stop:1 #1f1e40);"
+	);
 	QVBoxLayout* layout = new QVBoxLayout(page);
-	layout->setContentsMargins(40, 20, 40, 20);
+	layout->setContentsMargins(20, 12, 20, 12);
 
-	/* �������� */
+	/* 顶部导航栏 */
 	QHBoxLayout* topbar = new QHBoxLayout();
-
-	/* ���ذ�ť */
-	QPushButton* backBtn = new QPushButton("����");
+	QPushButton* backBtn = new QPushButton("返回");
 	backBtn->setFixedSize(100, 36);
 	backBtn->setCursor(Qt::PointingHandCursor);
 	backBtn->setStyleSheet(
-		"QPushButton { background: transparent; color: #8888AA;"
-		"	font-size: 16px; border: 1px solid #444466; border-radius: 6px; }"
-		"	QPushButton:hover { background: #2a2a4e; opacity: 0.85 }"
-		"	QPushButton:pressed { background: #2a2a4e; opacity: 0.7 }"
+		"QPushButton {"
+		" background: transparent; color: #8888AA;"
+		" font-size: 12px; font-family: \"Press Start 2P\";"
+		" border: 2px solid #444466; border-radius: 0px;"
+		"}"
+		"QPushButton:hover { background: #2a2a4e; }"
+		"QPushButton:pressed { padding-top: 2px; padding-bottom: -2px; }"
 	);
 	connect(backBtn, &QPushButton::clicked, m_stack, [this]() {
 		switchPage(0);
 	});
 
-	/* �Ѷ�ѡ����� */
-	QLabel* title = new QLabel("ѡ���Ѷ�");
+	QLabel* title = new QLabel("选择歌曲");
 	title->setAlignment(Qt::AlignCenter);
-	title->setStyleSheet("font-size: 28px; color: white; font-weight: bold;");
+	title->setStyleSheet("font-size: 20px; font-family: \"Press Start 2P\"; color: white;");
 	topbar->addWidget(backBtn);
 	topbar->addStretch(1);
 	topbar->addWidget(title);
-	topbar->addStretch(2);
+	topbar->addStretch(1);
+
+	/* 导入歌曲按钮 */
+	QPushButton* importBtn = new QPushButton("导入歌曲");
+	importBtn->setFixedSize(120, 36);
+	importBtn->setCursor(Qt::PointingHandCursor);
+	importBtn->setStyleSheet(
+		"QPushButton {"
+		" background: transparent; color: #FF6B35;"
+		" font-size: 11px; font-family: \"Press Start 2P\";"
+		" border: 2px solid #FF6B35; border-radius: 0px;"
+		"}"
+		"QPushButton:hover { background: #2a2a3e; color: #FF8C5A; }"
+		"QPushButton:pressed { padding-top: 2px; }"
+	);
+	connect(importBtn, &QPushButton::clicked, this, &MainWindow::onImportSong);
+	topbar->addWidget(importBtn);
 	layout->addLayout(topbar);
 
-	/* �Ѷ�ѡ�񷽿� */
-	struct diffInfo {
-		QString name; // �Ѷ�����
-		QString desc; // ����
-		QString stars; // �Ǳ�
-		QString color;
-		QString dataFile; // JSON·��
-	};
-	QVector<diffInfo> difficulties = {
-		{"��", "noteϡ�裬�ʺ���Ϥ����", "����", "#00B4D8", "easy.json"},
-		{"��ͨ", "note���У���׼��Ϸ����", "����", "#FFD166", "normal.json"},
-		{"����", "note�ܼ�����ս��ļ���", "����", "#FF6B35", "hard.json"},
-	};
-	QVBoxLayout* cardsLayout = new QVBoxLayout;
-	cardsLayout->setSpacing(16);
-	for (const auto& diff : difficulties) {
+	/* === 左右分栏 === */
+	QHBoxLayout* split = new QHBoxLayout();
+	split->setSpacing(16);
 
-		/* card��ť */
-		QPushButton* card = new QPushButton;
-		card->setFixedHeight(90);
+	/* ---- 左侧：歌曲列表 ---- */
+	QWidget* leftPanel = new QWidget();
+	leftPanel->setStyleSheet("background: transparent;");
+	leftPanel->setFixedWidth(500);
+	QVBoxLayout* leftLayout = new QVBoxLayout(leftPanel);
+	leftLayout->setContentsMargins(0, 8, 0, 8);
+
+	QScrollArea* scrollArea = new QScrollArea();
+	scrollArea->setWidgetResizable(true);
+	scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	scrollArea->setStyleSheet(
+		"QScrollArea { border: none; background: transparent; }"
+		"QScrollBar:vertical { background: #1a1a2e; width: 8px; }"
+		"QScrollBar::handle:vertical { background: #444466; border-radius: 0px; }"
+		"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+	);
+
+	QWidget* scrollContent = new QWidget();
+	scrollContent->setStyleSheet("background: transparent;");
+	QVBoxLayout* cardsLayout = new QVBoxLayout(scrollContent);
+	cardsLayout->setSpacing(8);
+	cardsLayout->setContentsMargins(0, 0, 0, 0);
+
+	// 动态扫描歌曲（缓存以供 updateDetailPanel 使用）
+	QString exeDir = QCoreApplication::applicationDirPath();
+	QString dataDir = QDir::cleanPath(exeDir + "/../../../assets/data");
+	QString audioDir = QDir::cleanPath(exeDir + "/../../../assets/audio");
+	m_cachedSongs = scanSongs(dataDir);
+	const QVector<SongEntry>& songs = m_cachedSongs;
+
+	m_songCards.clear();
+
+	for (int si = 0; si < songs.size(); si++) {
+		const SongEntry& song = songs[si];
+
+		/* 歌曲卡片 */
+		QWidget* card = new QWidget();
 		card->setCursor(Qt::PointingHandCursor);
-		card->setStyleSheet(QString(
-			"QPushButton {"
-			" background: #222244;"
-			" border: 2px solid #333355;"
-			" border-radius: 12px;"
-			" text-align: left;"
-			" padding: 16px 24px;"
-			"}"
-			"QPushButton:hover {"
-			" background: #2a2a55;"
-			" border-color: %1;"
-			"}"
-		).arg(diff.color));
-
-		/* card��ť���ڲ����� */
+		card->setProperty("songIdx", si);  // 存储歌曲索引供 eventFilter 使用
+		card->installEventFilter(this);     // 捕获鼠标点击
+		QString cardBg = (si == m_selectedSongIdx)
+			? "background: #3a3a66; border: 3px solid #FF6B35;"
+			: "background: #222244; border: 3px solid #333355;";
+		card->setStyleSheet(cardBg);
+		card->setFixedHeight(80);
+		m_songCards.append(card);  // 追踪卡片用于高亮更新
 		QHBoxLayout* cardLayout = new QHBoxLayout(card);
-		cardLayout->setContentsMargins(20, 10, 20, 10);
+		cardLayout->setContentsMargins(14, 8, 14, 8);
 
-		/* �Ǳ����Ѷ��� */
-		QVBoxLayout* leftSide = new QVBoxLayout;
-		QLabel* starsLabel = new QLabel(diff.stars);
-		starsLabel->setStyleSheet(QString("font-size: 18px; color: %1; ").arg(diff.color));
-		QLabel * nameLabel = new QLabel(diff.name);
-		nameLabel->setStyleSheet("font-size: 22px; color: white; font-weight: bold;");
-		leftSide->addWidget(starsLabel);
-		leftSide->addWidget(nameLabel);
-		/* description */
-		QLabel * descLabel = new QLabel(diff.desc);
-		descLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-		descLabel->setStyleSheet("font-size: 14px; color: #666699;");
-		cardLayout->addLayout(leftSide);
+		/* 歌曲信息 */
+		QVBoxLayout* infoLayout = new QVBoxLayout();
+		QLabel* songTitle = new QLabel(song.title);
+		songTitle->setStyleSheet(
+			"font-size: 14px; font-family: \"Press Start 2P\";"
+			" color: #FF6B35; border: none; background: transparent;"
+		);
+		QString detailText = QString("%1:%2 \267 BPM %3")
+			.arg(static_cast<int>(song.durationSec) / 60)
+			.arg(static_cast<int>(song.durationSec) % 60, 2, 10, QChar('0'))
+			.arg(static_cast<int>(song.bpm));
+		QLabel* songDetail = new QLabel(detailText);
+		songDetail->setStyleSheet(
+			"font-size: 9px; font-family: \"Press Start 2P\";"
+			" color: #8888AA; border: none; background: transparent;"
+		);
+			// 让点击穿透到卡片（用于选中歌曲）
+			songTitle->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+			songDetail->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+		infoLayout->addWidget(songTitle);
+		infoLayout->addWidget(songDetail);
+		cardLayout->addLayout(infoLayout);
 		cardLayout->addStretch(1);
-		cardLayout->addWidget(descLabel);
-		/* card��signal & slot*/
-		connect(card, &QPushButton::clicked, [this, diff]() {
-			// TODO: �� diff.dataFile ���� GameScene
-			// m_scene->loadDifficulty(diff.dataFile);
-			switchPage(2); // �е���Ϸҳ��
+
+		/* 难度圆点 */
+		for (int di = 0; di < song.difficulties.size(); di++) {
+			const DiffIcon& d = song.difficulties[di];
+			QPushButton* dot = new QPushButton();
+			dot->setFixedSize(16, 16);
+			dot->setCursor(Qt::PointingHandCursor);
+			dot->setStyleSheet(QString(
+				"QPushButton {"
+				" background: %1; border: 2px solid %2; border-radius: 0px;"
+				"}"
+				"QPushButton:hover { border-color: white; }"
+			).arg(d.color.darker(160).name(), d.color.name()));
+			int songIdx = si;
+			int diffIdx = di;
+			connect(dot, &QPushButton::clicked, this, [this, songIdx, diffIdx]() {
+				m_selectedSongIdx = songIdx;
+				m_selectedDiffIdx = diffIdx;
+				updateDetailPanel();
+				updateCardHighlights();  // 只更新高亮，不重建整个页面
+			});
+			cardLayout->addWidget(dot);
+		}
+
+		/* 删除按钮 */
+		QPushButton* delBtn = new QPushButton();
+		delBtn->setFixedSize(30, 30);
+		delBtn->setCursor(Qt::PointingHandCursor);
+		delBtn->setToolTip(QString::fromUtf8("删除歌曲"));
+		delBtn->setIcon(QIcon(makePixelTrash()));
+		delBtn->setIconSize(QSize(20, 16));
+		delBtn->setStyleSheet(
+			"QPushButton { background: transparent; border: 2px solid #FF4444; border-radius: 0px; }"
+			"QPushButton:hover { background: #442222; border-color: #FF6666; }"
+			"QPushButton:pressed { padding-top: 2px; }"
+		);
+		QString delBaseName = song.baseName;
+		QString delAudioFile = song.audioFile;
+		connect(delBtn, &QPushButton::clicked, this, [this, delBaseName, delAudioFile, dataDir, audioDir]() {
+			static const QStringList diffs = {"BASIC", "ADVANCED", "EXPERT", "MASTER", "REMASTER"};
+			for (const QString& d : diffs)
+				QFile::remove(dataDir + "/" + delBaseName + "_" + d + "_data.json");
+			QFile::remove(dataDir + "/" + delBaseName + "_data.json");
+			QFile::remove(audioDir + "/" + delAudioFile);
+			m_selectedSongIdx = -1;
+			m_selectedDiffIdx = -1;
+			refreshSongMenu();
 		});
+		cardLayout->addWidget(delBtn);
 		cardsLayout->addWidget(card);
 	}
-	layout->addLayout(cardsLayout);
-	layout->addStretch(1);
+	cardsLayout->addStretch(1);
+	scrollArea->setWidget(scrollContent);
+	leftLayout->addWidget(scrollArea);
+	split->addWidget(leftPanel);
+
+	/* ---- 右侧：详情面板 ---- */
+	m_detailPanel = new QWidget();
+	m_detailPanel->setStyleSheet("background: #1a1a3e; border: 3px solid #444488;");
+	QVBoxLayout* detailLayout = new QVBoxLayout(m_detailPanel);
+	detailLayout->setContentsMargins(24, 20, 24, 20);
+	detailLayout->setSpacing(12);
+
+	QLabel* detailHeader = new QLabel("歌曲详情");
+	detailHeader->setAlignment(Qt::AlignCenter);
+	detailHeader->setStyleSheet(
+		"font-size: 14px; font-family: \"Press Start 2P\";"
+		" color: #FF6B35; border: none;"
+	);
+	detailLayout->addWidget(detailHeader);
+	detailLayout->addSpacing(8);
+
+	m_detailTitle = new QLabel("选择一首歌曲");
+	m_detailTitle->setAlignment(Qt::AlignCenter);
+	m_detailTitle->setWordWrap(true);
+	m_detailTitle->setStyleSheet(
+		"font-size: 16px; font-family: \"Press Start 2P\";"
+		" color: white; border: none;"
+	);
+	detailLayout->addWidget(m_detailTitle);
+	detailLayout->addSpacing(4);
+
+	m_detailInfo = new QLabel("");
+	m_detailInfo->setAlignment(Qt::AlignCenter);
+	m_detailInfo->setStyleSheet(
+		"font-size: 10px; font-family: \"Press Start 2P\";"
+		" color: #8888AA; border: none;"
+	);
+	detailLayout->addWidget(m_detailInfo);
+	detailLayout->addSpacing(8);
+
+	QLabel* diffLabel = new QLabel("难度选择");
+	diffLabel->setAlignment(Qt::AlignCenter);
+	diffLabel->setStyleSheet(
+		"font-size: 10px; font-family: \"Press Start 2P\";"
+		" color: #AAAAAA; border: none;"
+	);
+	detailLayout->addWidget(diffLabel);
+
+	QHBoxLayout* diffRow = new QHBoxLayout();
+	diffRow->setAlignment(Qt::AlignCenter);
+	diffRow->setSpacing(8);
+	m_diffButtons.clear();
+
+	static const QStringList diffNames = {"BASIC", "ADVANCED", "EXPERT", "MASTER", "REMASTER"};
+	static const QVector<QColor> diffColors = {
+		QColor("#00B4D8"), QColor("#FFD166"), QColor("#FF6B35"),
+		QColor("#FF4444"), QColor("#FF00FF")
+	};
+
+	for (int i = 0; i < 5; i++) {
+		QPushButton* dbtn = new QPushButton(diffNames[i]);
+		dbtn->setFixedSize(72, 30);
+		dbtn->setCursor(Qt::PointingHandCursor);
+		dbtn->setStyleSheet(QString(
+			"QPushButton {"
+			" background: #2a2a44; color: %1; font-size: 8px;"
+			" font-family: \"Press Start 2P\";"
+			" border: 2px solid %1; border-radius: 0px;"
+			"}"
+			"QPushButton:hover { background: #3a3a55; }"
+		).arg(diffColors[i].name()));
+		int diffIdx = i;
+		connect(dbtn, &QPushButton::clicked, this, [this, diffIdx]() {
+			m_selectedDiffIdx = diffIdx;
+			updateDetailPanel();
+		});
+		m_diffButtons.append(dbtn);
+		diffRow->addWidget(dbtn);
+	}
+	detailLayout->addLayout(diffRow);
+	detailLayout->addSpacing(8);
+
+	m_detailBest = new QLabel("最佳成绩: ---");
+	m_detailBest->setAlignment(Qt::AlignCenter);
+	m_detailBest->setStyleSheet(
+		"font-size: 9px; font-family: \"Press Start 2P\";"
+		" color: #666688; border: none;"
+	);
+	detailLayout->addWidget(m_detailBest);
+	detailLayout->addStretch(1);
+
+	m_startBtn = new QPushButton("START");
+	m_startBtn->setFixedSize(220, 52);
+	m_startBtn->setCursor(Qt::PointingHandCursor);
+	m_startBtn->setStyleSheet(
+		"QPushButton {"
+		" background: #FF6B35; color: white; font-size: 18px;"
+		" font-family: \"Press Start 2P\";"
+		" border: 3px solid #CC5529; border-radius: 0px;"
+		" padding: 10px 30px;"
+		"}"
+		"QPushButton:hover { background: #FF8C5A; }"
+		"QPushButton:pressed {"
+		" background: #CC5529; border-color: #994422;"
+		" padding-top: 13px; padding-bottom: 7px;"
+		"}"
+	);
+	connect(m_startBtn, &QPushButton::clicked, this, [this, dataDir, audioDir]() {
+		const QVector<SongEntry>& songs = m_cachedSongs;
+		if (m_selectedSongIdx < 0 || m_selectedDiffIdx < 0) return;
+		if (m_selectedSongIdx >= songs.size()) return;
+		const SongEntry& song = songs[m_selectedSongIdx];
+		if (m_selectedDiffIdx >= song.difficulties.size()) return;
+		const DiffIcon& diff = song.difficulties[m_selectedDiffIdx];
+		m_currentJsonPath = dataDir + "/" + diff.jsonFile;
+		m_currentAudioPath = audioDir + "/" + song.audioFile;
+		m_scene->loadChart(m_currentJsonPath, m_currentAudioPath);
+		switchPage(2);
+		m_scene->startGame();
+	});
+	detailLayout->addWidget(m_startBtn, 0, Qt::AlignCenter);
+	split->addWidget(m_detailPanel, 1);
+	layout->addLayout(split, 1);
+
+	// 初始化右侧面板
+	if (!songs.isEmpty() && m_selectedSongIdx < 0) {
+		m_selectedSongIdx = 0;
+		m_selectedDiffIdx = 0;
+	}
+	updateDetailPanel();
+
 	return page;
 }
-
 void MainWindow::switchPage(int targetIdx) {
 	QWidget* currPage = m_stack->currentWidget();
 	QWidget* targetPage = m_stack->widget(targetIdx);
 
-	/* �����ǰҳΪ�� */
+	/* 如果当前页为空 */
 	if (!currPage) {
 		m_stack->setCurrentIndex(targetIdx);
 		return;
 	}
 
-	/* ��ȥ��ǰҳ�� */
+	/* 游戏页（index 2）和结算页（index 3）切换不加动画，避免与场景渲染冲突 */
+	int currIdx = m_stack->currentIndex();
+	if (currIdx >= 2 || targetIdx >= 2) {
+		// 清除当前页可能残留的特效
+		currPage->setGraphicsEffect(nullptr);
+		m_stack->setCurrentIndex(targetIdx);
+		return;
+	}
+
+	/* 菜单页之间切换：淡入淡出动画 */
 	QGraphicsOpacityEffect* fadeOut = new QGraphicsOpacityEffect();
 	currPage->setGraphicsEffect(fadeOut);
 	QPropertyAnimation* animOut = new QPropertyAnimation(fadeOut, "opacity");
@@ -217,7 +573,7 @@ void MainWindow::switchPage(int targetIdx) {
 		currPage->setGraphicsEffect(nullptr);
 		m_stack->setCurrentIndex(targetIdx);
 
-		/* ��ҳ�浭�붯�� */
+		/* 新页面淡入动画 */
 		QGraphicsOpacityEffect* fadeIn = new QGraphicsOpacityEffect();
 		targetPage->setGraphicsEffect(fadeIn);
 		QPropertyAnimation* animIn = new QPropertyAnimation(fadeIn, "opacity");
@@ -225,51 +581,83 @@ void MainWindow::switchPage(int targetIdx) {
 		animIn->setStartValue(0.0);
 		animIn->setEndValue(1.0);
 
-		/* ��ɺ������Ч */
+		/* 完成后清除特效 */
 		connect(animIn, &QPropertyAnimation::finished, this, [=]() {
 			targetPage->setGraphicsEffect(nullptr);
 		});
 
-		/* ��ʼ���Ŷ��� */
+		/* 开始播放动画 */
 		animIn->start(QAbstractAnimation::DeleteWhenStopped);
 	});
 	animOut->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void MainWindow::setupUI() {
-	/* �˵�ϵͳ */
+	/* 菜单系统 */
 	m_stack = new QStackedWidget;
-	QWidget* page0 = createMainMenu(); // ���˵�
-	QWidget* page1 = createDiffMenu(); // �Ѷ�ѡ��
+	QWidget* page0 = createMainMenu();  // 主菜单
+	QWidget* page1 = createSongMenu();  // 歌曲选择
 	m_stack->addWidget(page0);
 	m_stack->addWidget(page1);
-	m_stack->setCurrentIndex(0); // Ĭ����ʾ��0ҳ
+	m_stack->setCurrentIndex(0);  // 默认显示第0页
 	setCentralWidget(m_stack);
-	/* ��ʼ������ */
+	/* 初始化场景 */
 	m_scene = new GameScene(this);
-	/* ��ʼ����Ұ */
+	/* 初始化视野 */
 	m_view = new QGraphicsView(m_scene, this);
 	m_view->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-	m_view->setRenderHint(QPainter::Antialiasing);
+	// 像素风格不需要抗锯齿
+	m_view->setRenderHint(QPainter::Antialiasing, false);
+	m_view->setRenderHint(QPainter::SmoothPixmapTransform, false);
+	// 视口优化：只重绘变化区域，避免全屏刷新导致掉帧
+	m_view->setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
+	m_view->setOptimizationFlag(QGraphicsView::DontSavePainterState, true);
+	m_view->setOptimizationFlag(QGraphicsView::DontAdjustForAntialiasing, true);
 	m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_view->setFrameStyle(QFrame::NoFrame);
 	m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	QWidget* page2 = m_view; // ��Ϸ����
+	QWidget* page2 = m_view;  // 游戏画面
 	m_stack->addWidget(page2);
 	setWindowTitle("RhythmDash");
+	setWindowIcon(QIcon(makePlayerIcon()));
 	resize(960, 540);
-	/* ��ʼ����ͣ��� */
+	/* 初始化暂停菜单 */
 	m_pauseOverlay = new PauseOverlay(this);
 	connect(m_pauseOverlay, &PauseOverlay::resumeClicked, this, [this]() {
-		m_scene->startGame();
+		m_scene->resumeGame();
+	});
+	/* #8 音量滑块连接 */
+	connect(m_pauseOverlay, &PauseOverlay::volumeChanged, this, [this](float vol) {
+		if (m_scene) m_scene->setVolume(vol);
 	});
 	connect(m_pauseOverlay, &PauseOverlay::quitClicked, this, [this]() {
 		m_pauseOverlay->hide();
 		m_scene->endGame();
 		switchPage(0);
 	});
-	/* ������ʱ������ʼ��ʱ */
-	m_scene->startGame();
+	/* 初始化图表生成器 */
+	m_chartGenerator = new ChartGenerator(this);
+
+	/* 初始化结算界面 */
+	m_resultsPage = new ResultScreen(this);
+	connect(m_resultsPage, &ResultScreen::retryClicked, this, [this]() {
+		m_scene->endGame();  // 先清理上一局的实体和状态
+		m_scene->loadChart(m_currentJsonPath, m_currentAudioPath);
+		switchPage(2);
+		m_scene->startGame();
+	});
+	connect(m_resultsPage, &ResultScreen::menuClicked, this, [this]() {
+		switchPage(1);
+	});
+	m_stack->addWidget(m_resultsPage);  // page 3
+
+	/* 连接游戏结束信号 */
+	connect(m_scene, &GameScene::gameEnded, this, &MainWindow::onGameEnded);
+
+	/* 加载历史成绩 */
+	loadScores();
+
+	/* 等待用户选择难度后开始游戏 */
 }
 void MainWindow::keyPressEvent(QKeyEvent* event) {
 	if (event->key() == Qt::Key_Escape) {
@@ -278,9 +666,15 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
 				m_pauseOverlay->hideOverlay();
 			}
 			else {
+				m_scene->pauseGame();
 				m_pauseOverlay->showOverlay();
 			}
 		}
+		return;
+	}
+	/* 游戏按键只在游戏页（index 2）生效 */
+	if (m_stack->currentIndex() != 2) {
+		QMainWindow::keyPressEvent(event);
 		return;
 	}
 	switch (event->key()) {
@@ -292,7 +686,290 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
 	case Qt::Key_S:
 		m_scene->get_player()->goDown();
 		break;
+	case Qt::Key_K:
+		if (!m_pauseOverlay->isVisible()) {
+			m_scene->triggerHit();
+		}
+		break;
 	default:
 		QMainWindow::keyPressEvent(event);
 	}
 }
+
+void MainWindow::onImportSong() {
+	// 选择 MP3 文件
+	QString mp3Path = QFileDialog::getOpenFileName(
+		this, "选择 MP3 音频文件", QString(),
+		"MP3 文件 (*.mp3)"
+	);
+	if (mp3Path.isEmpty()) return;
+
+	// 显示进度弹窗
+	QFileInfo fi(mp3Path);
+	ImportProgressDialog* dialog = new ImportProgressDialog(fi.completeBaseName(), this);
+
+	// 连接信号
+	connect(m_chartGenerator, &ChartGenerator::progressUpdate,
+		dialog, &ImportProgressDialog::appendLog);
+
+	connect(m_chartGenerator, &ChartGenerator::generationComplete,
+		this, [this, dialog](const QString& baseName) {
+			dialog->showSuccess(baseName);
+			refreshSongMenu();
+		});
+
+	connect(m_chartGenerator, &ChartGenerator::generationFailed,
+		this, [dialog](const QString& error) {
+			dialog->showError(error);
+		});
+
+	connect(dialog, &ImportProgressDialog::cancelled,
+		m_chartGenerator, &ChartGenerator::cancel);
+
+	dialog->show();
+
+	// 复制 MP3 到 assets/audio/ 并开始分析
+	QString exeDir = QCoreApplication::applicationDirPath();
+	QString audioDir = QDir::cleanPath(exeDir + "/../../../assets/audio");
+	QString destPath = audioDir + "/" + fi.fileName();
+
+	// 如果同名文件已存在，自动追加编号
+	if (QFile::exists(destPath)) {
+		int n = 2;
+		QString base = fi.completeBaseName();
+		while (QFile::exists(destPath)) {
+			destPath = audioDir + "/" + base + "_" + QString::number(n) + ".mp3";
+			n++;
+		}
+	}
+
+	if (!QFile::copy(mp3Path, destPath)) {
+		dialog->showError("无法复制文件，请检查磁盘空间");
+		return;
+	}
+
+	dialog->appendLog("已复制: " + destPath);
+	m_chartGenerator->generate(destPath);
+}
+
+void MainWindow::updateDetailPanel() {
+	if (!m_detailPanel) return;
+
+	// 使用缓存的歌曲列表
+	const QVector<SongEntry>& songs = m_cachedSongs;
+
+	bool valid = (m_selectedSongIdx >= 0 && m_selectedSongIdx < songs.size());
+
+	if (!valid) {
+		m_detailTitle->setText("选择一首歌曲");
+		m_detailInfo->setText("");
+		m_detailBest->setText("最佳成绩: ---");
+		m_startBtn->setEnabled(false);
+		return;
+	}
+
+	const SongEntry& song = songs[m_selectedSongIdx];
+
+	m_detailTitle->setText(song.title);
+
+	QString infoText;
+	if (m_selectedDiffIdx >= 0 && m_selectedDiffIdx < song.difficulties.size()) {
+		const DiffIcon& diff = song.difficulties[m_selectedDiffIdx];
+		infoText = QString("BPM: %1 | %2:%3 | %4")
+			.arg(static_cast<int>(song.bpm))
+			.arg(static_cast<int>(song.durationSec) / 60)
+			.arg(static_cast<int>(song.durationSec) % 60, 2, 10, QChar('0'))
+			.arg(diff.name);
+	} else {
+		infoText = QString("BPM: %1 | %2:%3")
+			.arg(static_cast<int>(song.bpm))
+			.arg(static_cast<int>(song.durationSec) / 60)
+			.arg(static_cast<int>(song.durationSec) % 60, 2, 10, QChar('0'));
+	}
+	m_detailInfo->setText(infoText);
+
+	// 显示历史最佳成绩
+	if (m_selectedDiffIdx >= 0 && m_selectedDiffIdx < song.difficulties.size()) {
+		const DiffIcon& diff = song.difficulties[m_selectedDiffIdx];
+		ScoreRecord rec = getBestScore(song.title, diff.name);
+		if (rec.plays > 0) {
+			m_detailBest->setText(QString("最佳: %1分 (%2%)  %3")
+				.arg(rec.bestScore).arg(rec.bestAcc, 0, 'f', 1).arg(rec.grade));
+			// 根据评级变色
+			static const QMap<QString, QColor> gradeColors = {
+				{"S", QColor("#FFD700")}, {"A", QColor("#00B4D8")},
+				{"B", QColor("#44CC44")}, {"C", QColor("#CCCC44")}, {"D", QColor("#FF4444")}
+			};
+			QColor gc = gradeColors.value(rec.grade, QColor("#666688"));
+			m_detailBest->setStyleSheet(QString(
+				"font-size: 9px; font-family: \"Press Start 2P\";"
+				" color: %1; border: none;"
+			).arg(gc.name()));
+		} else {
+			m_detailBest->setText("最佳成绩: ---");
+			m_detailBest->setStyleSheet(
+				"font-size: 9px; font-family: \"Press Start 2P\";"
+				" color: #666688; border: none;"
+			);
+		}
+	} else {
+		m_detailBest->setText("最佳成绩: ---");
+	}
+
+	// 高亮选中的难度按钮
+	static const QVector<QColor> diffColors = {
+		QColor("#00B4D8"), QColor("#FFD166"), QColor("#FF6B35"),
+		QColor("#FF4444"), QColor("#FF00FF")
+	};
+	for (int i = 0; i < m_diffButtons.size(); i++) {
+		bool sel = (i == m_selectedDiffIdx);
+		m_diffButtons[i]->setStyleSheet(QString(
+			"QPushButton {"
+			" background: %1; color: %2; font-size: 8px;"
+			" font-family: \"Press Start 2P\";"
+			" border: 2px solid %3; border-radius: 0px;"
+			"}"
+			"QPushButton:hover { background: %4; }"
+		).arg(sel ? diffColors[i].name() : "#2a2a44",
+		      sel ? "#FFFFFF" : diffColors[i].name(),
+		      sel ? "#FFFFFF" : diffColors[i].name(),
+		      sel ? diffColors[i].lighter(120).name() : "#3a3a55"));
+	}
+
+	m_startBtn->setEnabled(true);
+}
+
+/* ============================================================
+ * 成绩持久化
+ * ============================================================ */
+void MainWindow::loadScores() {
+	m_scoresFilePath = QCoreApplication::applicationDirPath() + "/scores.json";
+	QFile file(m_scoresFilePath);
+	if (!file.open(QIODevice::ReadOnly)) return;
+
+	QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+	file.close();
+	if (!doc.isObject()) return;
+
+	QJsonObject root = doc.object();
+	for (auto it = root.begin(); it != root.end(); ++it) {
+		QJsonObject obj = it.value().toObject();
+		ScoreRecord rec;
+		rec.bestScore = obj["bestScore"].toInt();
+		rec.bestAcc = obj["bestAccuracy"].toDouble();
+		rec.bestCombo = obj["bestCombo"].toInt();
+		rec.grade = obj["grade"].toString();
+		rec.plays = obj["plays"].toInt();
+		m_scoreRecords[it.key()] = rec;
+	}
+}
+
+void MainWindow::saveScores() {
+	QJsonObject root;
+	for (auto it = m_scoreRecords.constBegin(); it != m_scoreRecords.constEnd(); ++it) {
+		QJsonObject obj;
+		obj["bestScore"] = it->bestScore;
+		obj["bestAccuracy"] = it->bestAcc;
+		obj["bestCombo"] = it->bestCombo;
+		obj["grade"] = it->grade;
+		obj["plays"] = it->plays;
+		root[it.key()] = obj;
+	}
+	QJsonDocument doc(root);
+	QFile file(m_scoresFilePath);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		file.write(doc.toJson(QJsonDocument::Indented));
+		file.close();
+	}
+}
+
+ScoreRecord MainWindow::getBestScore(const QString& songTitle, const QString& difficulty) const {
+	QString key = songTitle + "::" + difficulty;
+	return m_scoreRecords.value(key);
+}
+
+bool MainWindow::updateBestRecord(const QString& songTitle, const QString& difficulty,
+	int score, double accuracy, int maxCombo, const QString& grade)
+{
+	QString key = songTitle + "::" + difficulty;
+	bool isNewBest = false;
+
+	if (!m_scoreRecords.contains(key)) {
+		ScoreRecord rec;
+		rec.bestScore = score;
+		rec.bestAcc = accuracy;
+		rec.bestCombo = maxCombo;
+		rec.grade = grade;
+		rec.plays = 1;
+		m_scoreRecords[key] = rec;
+		isNewBest = true;
+	} else {
+		ScoreRecord& rec = m_scoreRecords[key];
+		rec.plays++;
+		if (score > rec.bestScore) {
+			rec.bestScore = score;
+			isNewBest = true;
+		}
+		if (accuracy > rec.bestAcc) rec.bestAcc = accuracy;
+		if (maxCombo > rec.bestCombo) rec.bestCombo = maxCombo;
+		static const QStringList gradeOrder = {"D", "C", "B", "A", "S"};
+		int oldIdx = gradeOrder.indexOf(rec.grade);
+		int newIdx = gradeOrder.indexOf(grade);
+		if (newIdx > oldIdx) rec.grade = grade;
+	}
+
+	saveScores();
+	return isNewBest;
+}
+
+void MainWindow::onGameEnded(const QString& songTitle, const QString& difficulty,
+	int score, double accuracy, int maxCombo,
+	int heartsRemaining, bool completed)
+{
+	// 计算评级并保存成绩
+	QString grade = ResultScreen::calcGrade(accuracy, completed);
+	bool isNewBest = updateBestRecord(songTitle, difficulty, score, accuracy, maxCombo, grade);
+
+	m_resultsPage->showResults(songTitle, difficulty, score, accuracy,
+		maxCombo, heartsRemaining, completed, isNewBest);
+	switchPage(3);
+}
+
+void MainWindow::updateCardHighlights() {
+	for (int i = 0; i < m_songCards.size(); i++) {
+		QWidget* card = m_songCards[i];
+		bool sel = (i == m_selectedSongIdx);
+		card->setStyleSheet(sel
+			? "background: #3a3a66; border: 3px solid #FF6B35;"
+			: "background: #222244; border: 3px solid #333355;");
+	}
+}
+
+void MainWindow::refreshSongMenu() {
+	QWidget* oldPage = m_stack->widget(1);
+	QWidget* newPage = createSongMenu();
+	m_stack->removeWidget(oldPage);
+	oldPage->deleteLater();
+	m_stack->insertWidget(1, newPage);
+}
+
+bool MainWindow::eventFilter(QObject* obj, QEvent* event) {
+	if (event->type() == QEvent::MouseButtonPress) {
+		QWidget* card = qobject_cast<QWidget*>(obj);
+		if (card && card->property("songIdx").isValid()) {
+			int songIdx = card->property("songIdx").toInt();
+			if (songIdx >= 0 && songIdx < m_cachedSongs.size()) {
+				m_selectedSongIdx = songIdx;
+				// 默认选中第一个可用难度
+				const SongEntry& song = m_cachedSongs[songIdx];
+				if (!song.difficulties.isEmpty() && m_selectedDiffIdx < 0) {
+					m_selectedDiffIdx = 0;
+				}
+				updateDetailPanel();
+				updateCardHighlights();
+			}
+		}
+	}
+	return QMainWindow::eventFilter(obj, event);
+}
+

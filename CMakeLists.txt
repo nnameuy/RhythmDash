@@ -17,11 +17,21 @@ add_executable(RhythmDash
     src/main.cpp
     src/MainWindow.h src/MainWindow.cpp
     src/Player.h src/Player.cpp
-      "src/ScrollingBackground.h" "src/ScrollingBackground.cpp" "src/GameEntity.h" "src/GameEntity.cpp" "src/GameScene.h" "src/GameScene.cpp" "src/AudioPlayer.h" "src/AudioPlayer.cpp" "src/PauseOverlay.h" "src/PauseOverlay.cpp")
+    src/ScrollingBackground.h src/ScrollingBackground.cpp
+    src/GameEntity.h src/GameEntity.cpp
+    src/GameScene.h src/GameScene.cpp
+    src/AudioPlayer.h src/AudioPlayer.cpp
+    src/PauseOverlay.h src/PauseOverlay.cpp
+    src/PixelArt.h src/PixelArt.cpp
+    src/GameParticle.h src/GameParticle.cpp
+    src/MenuParticles.h src/MenuParticles.cpp
+    src/ChartGenerator.h src/ChartGenerator.cpp
+    src/ImportProgressDialog.h src/ImportProgressDialog.cpp
+    src/ResultScreen.h src/ResultScreen.cpp
+)
 
 target_link_libraries(RhythmDash PRIVATE
     Qt6::Widgets
     Qt6::Multimedia
     Qt6::Svg
 )
-
