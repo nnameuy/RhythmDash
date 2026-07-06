@@ -8,4 +8,5 @@ CMakeLists.txt linguist-language=CMake
 assets/audio/*.mp3 linguist-detectable=false
 assets/screenshots/*.png linguist-detectable=false
 assets/fonts/*.ttf linguist-vendored
+assets/video/*.mp4 linguist-detectable=false
 docs/*.pdf linguist-detectable=false
